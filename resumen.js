@@ -56,8 +56,31 @@
     ["summary-from", "summary-to"].forEach((id) => {
       const input = $(`#${id}`);
       const display = $(`#${id}-display`);
-      display.textContent = input.value ? `Formato español: ${formatDateEuropean(input.value)}` : "";
+      const rawValue = input.value.trim();
+      const isoValue = rawValue ? parseEuropeanDate(rawValue) : "";
+      let error = rawValue && !isoValue ? "Usa el formato dd/mm/aaaa." : "";
+      if (!error && id === "summary-to") {
+        const fromValue = parseEuropeanDate($("#summary-from").value.trim());
+        if (fromValue && isoValue && fromValue > isoValue) {
+          error = "Hasta debe ser igual o posterior a Desde.";
+        }
+      }
+      input.setCustomValidity(error);
+      input.setAttribute("aria-invalid", String(Boolean(error)));
+      display.textContent = error;
     });
+  }
+
+  function parseEuropeanDate(value) {
+    const match = String(value || "").trim().match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+    if (!match) return "";
+    const year = Number(match[3]);
+    const month = Number(match[2]) - 1;
+    const day = Number(match[1]);
+    const date = new Date(year, month, day);
+    return date.getFullYear() === year && date.getMonth() === month && date.getDate() === day
+      ? dateValue(date)
+      : "";
   }
 
   function normalizeDate(value) {
@@ -144,7 +167,7 @@
 
   function activeDataRange() {
     if ($("#query-panel").classList.contains("is-active")) {
-      return { from: $("#summary-from").value, to: $("#summary-to").value };
+      return queryRange();
     }
     return {
       from: dateValue(state.weekStart),
@@ -153,7 +176,19 @@
   }
 
   function fetchRangeIsValid(range) {
-    return !range.from || !range.to || range.from <= range.to;
+    return range.valid !== false && (!range.from || !range.to || range.from <= range.to);
+  }
+
+  function queryRange() {
+    const fromText = $("#summary-from").value.trim();
+    const toText = $("#summary-to").value.trim();
+    const from = fromText ? parseEuropeanDate(fromText) : "";
+    const to = toText ? parseEuropeanDate(toText) : "";
+    return {
+      from,
+      to,
+      valid: (!fromText || Boolean(from)) && (!toText || Boolean(to)) && (!from || !to || from <= to)
+    };
   }
 
   async function fetchRowsFromSupabase(range) {
@@ -210,7 +245,7 @@
   }
 
   function queryRows() {
-    const range = { from: $("#summary-from").value, to: $("#summary-to").value };
+    const range = queryRange();
     if (!fetchRangeIsValid(range)) return [];
     const person = $("#person-filter").value;
     const apartment = $("#apartment-filter").value;
@@ -318,13 +353,18 @@
   }
 
   function renderQuery() {
-    const range = { from: $("#summary-from").value, to: $("#summary-to").value };
+    updateDateDisplays();
+    const range = queryRange();
     const valid = fetchRangeIsValid(range);
-    $("#summary-from").setCustomValidity(valid ? "" : "La fecha inicial debe ser anterior o igual a la fecha final.");
     const rows = queryRows();
     renderQueryMetrics(rows);
     renderGroups(rows, $("#query-groups"));
-    if (!valid) setConnectionStatus("La fecha Desde debe ser anterior o igual a Hasta.");
+    if (!valid) {
+      setConnectionStatus(
+        "Revisa las fechas: usa dd/mm/aaaa y asegúrate de que Desde no sea posterior a Hasta.",
+        true
+      );
+    }
   }
 
   function updateApartmentFilter() {
@@ -356,6 +396,11 @@
   async function refreshData() {
     const range = activeDataRange();
     if (!fetchRangeIsValid(range)) {
+      state.requestId += 1;
+      state.loading = false;
+      const refresh = $("#refresh-summary");
+      refresh.disabled = false;
+      refresh.textContent = "Actualizar datos";
       if ($("#query-panel").classList.contains("is-active")) renderQuery();
       return;
     }
@@ -396,32 +441,64 @@
   }
 
   function exportFilteredCsv() {
+    if (!fetchRangeIsValid(queryRange())) {
+      renderQuery();
+      return;
+    }
     const rows = queryRows();
     const quote = (value) => `"${String(value ?? "").replace(/"/g, '""')}"`;
-    const csvRows = [["Fecha", "Día", "Apartamento", "Persona asignada", "Lavandería", "Origen", "Fecha original"]];
+    const csvRows = exportRowsData(rows);
+    const csv = `\uFEFF${csvRows.map((row) => row.map(quote).join(";")).join("\r\n")}`;
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    const range = queryRange();
+    const filenameRange = { from: range.from || "inicio", to: range.to || "fin" };
+    link.download = `resumen-limpiezas-${filenameRange.from}-${filenameRange.to}.csv`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  function exportRowsData(rows) {
+    const data = [["Fecha", "Día", "Apartamento", "Persona asignada", "Lavandería", "Origen", "Fecha original"]];
     rows.forEach((row) => {
       const date = new Date(`${row.date}T12:00:00`);
-      csvRows.push([
+      data.push([
         formatDateEuropean(row.date),
         DAYS[(date.getDay() + 6) % 7],
         row.apartment,
         personFor(row),
         row.laundry ? "Sí" : "No",
         row.origin,
-        row.originalDate || ""
+        row.originalDate ? formatDateEuropean(row.originalDate) : ""
       ]);
     });
-    const csv = `\uFEFF${csvRows.map((row) => row.map(quote).join(";")).join("\r\n")}`;
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    const range = { from: $("#summary-from").value || "inicio", to: $("#summary-to").value || "fin" };
-    link.download = `resumen-limpiezas-${range.from}-${range.to}.csv`;
-    document.body.append(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
+    return data;
+  }
+
+  function exportFilteredXlsx() {
+    if (!fetchRangeIsValid(queryRange())) {
+      renderQuery();
+      return;
+    }
+    if (!window.XLSX) {
+      setConnectionStatus("No se pudo cargar SheetJS. Exporta como CSV o inténtalo de nuevo más tarde.", true);
+      return;
+    }
+    try {
+      const workbook = window.XLSX.utils.book_new();
+      const worksheet = window.XLSX.utils.aoa_to_sheet(exportRowsData(queryRows()));
+      window.XLSX.utils.book_append_sheet(workbook, worksheet, "Limpiezas");
+      const range = queryRange();
+      const filenameRange = { from: range.from || "inicio", to: range.to || "fin" };
+      window.XLSX.writeFile(workbook, `resumen-limpiezas-${filenameRange.from}-${filenameRange.to}.xlsx`);
+    } catch (error) {
+      console.error("No se pudo exportar el resumen a Excel.", error);
+      setConnectionStatus(`No se pudo exportar el archivo Excel: ${error.message || String(error)}`, true);
+    }
   }
 
   function selectTab(tab) {
@@ -469,11 +546,7 @@
   });
   $("#refresh-summary").addEventListener("click", refreshData);
   $("#export-summary-csv").addEventListener("click", exportFilteredCsv);
-  $("#print-summary").addEventListener("click", () => {
-    document.body.classList.add("print-query-view");
-    window.print();
-  });
-  window.addEventListener("afterprint", () => document.body.classList.remove("print-query-view"));
+  $("#export-summary-xlsx").addEventListener("click", exportFilteredXlsx);
   $("#person-filter").addEventListener("change", renderQuery);
   $("#apartment-filter").addEventListener("change", renderQuery);
   ["summary-from", "summary-to"].forEach((id) => {

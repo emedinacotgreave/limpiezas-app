@@ -8,6 +8,7 @@
   <title>Resumen · Limpiezas</title>
   <link rel="stylesheet" href="styles.css">
   <script src="config.js" defer></script>
+  <script id="sheetjs-cdn" src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" defer></script>
   <script src="resumen.js" defer></script>
 </head>
 <body>
@@ -90,19 +91,19 @@
           </select>
         </label>
         <label>Desde
-          <input id="summary-from" type="date">
+          <input id="summary-from" type="text" lang="es" inputmode="numeric" placeholder="dd/mm/aaaa" autocomplete="off" aria-describedby="summary-from-display">
           <small id="summary-from-display" class="date-display"></small>
         </label>
         <label>Hasta
-          <input id="summary-to" type="date">
+          <input id="summary-to" type="text" lang="es" inputmode="numeric" placeholder="dd/mm/aaaa" autocomplete="off" aria-describedby="summary-to-display">
           <small id="summary-to-display" class="date-display"></small>
         </label>
         <button id="clear-summary-filters" class="secondary-button clear-date-button" type="button">Limpiar</button>
       </section>
 
-      <div class="summary-query-actions" aria-label="Exportar o imprimir">
+      <div class="summary-query-actions" aria-label="Exportar">
         <button id="export-summary-csv" class="secondary-button summary-action-button" type="button">Exportar CSV</button>
-        <button id="print-summary" class="secondary-button summary-action-button" type="button">Imprimir / PDF</button>
+        <button id="export-summary-xlsx" class="secondary-button summary-action-button" type="button">Exportar Excel</button>
       </div>
 
       <section class="summary-metrics query-metrics" aria-label="Resumen filtrado">

@@ -87,14 +87,21 @@
   }
 
   function toDbRow(row) {
+    const date = parseDate(row.date);
+    if (!date) throw new Error("No se puede sincronizar una limpieza sin una fecha de salida válida.");
     return {
-      fecha_salida: normalizeDate(row.date),
+      fecha_salida: dateInputValue(date),
+      semana_key: dateInputValue(mondayOf(date)),
       apartamento: row.apartment,
       apartamento_norm: normalized(row.apartment).replace(/\s+/g, " "),
       persona: assignedPersonForRow(row),
-      origen: row.origin || "reserva",
+      origen: normalizeDbOrigin(row.origin),
       fecha_original: row.originalDate ? normalizeDate(row.originalDate) : null
     };
+  }
+
+  function normalizeDbOrigin(origin) {
+    return ["import", "extra", "manual", "pospuesta"].includes(origin) ? origin : "import";
   }
 
   function fromDbRow(row) {
