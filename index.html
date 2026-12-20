@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="es-ES">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f7f4">
+  <meta name="description" content="Organiza las limpiezas semanales de los apartamentos turísticos.">
+  <title>Limpiezas · Semana</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="config.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="#" aria-label="Limpiezas, inicio">
+        <span class="brand-mark" aria-hidden="true">L</span>
+        <span><strong>Limpiezas</strong><small>Sevilla · apartamentos</small></span>
+      </a>
+      <button class="icon-button" id="settings-shortcut" type="button" aria-label="Abrir ajustes">⚙</button>
+    </header>
+
+    <nav class="tabs" aria-label="Secciones">
+      <button class="tab is-active" type="button" data-tab="week" aria-selected="true">Semana</button>
+      <button class="tab" type="button" data-tab="postpone" aria-selected="false">Posponer</button>
+      <button class="tab" type="button" data-tab="register" aria-selected="false">Registro</button>
+      <button class="tab" type="button" data-tab="settings" aria-selected="false">Ajustes</button>
+    </nav>
+
+    <section class="view is-active" id="week-view" aria-labelledby="week-title">
+      <div class="page-heading">
+        <div>
+          <p class="eyebrow">ORGANIZACIÓN SEMANAL</p>
+          <h1 id="week-title">Importar y enviar</h1>
+          <p class="intro">Carga las salidas y prepara los mensajes para el equipo.</p>
+        </div>
+        <label class="week-picker">
+          <span>Semana del</span>
+          <input id="week-start" type="date" aria-label="Lunes de la semana">
+          <small id="week-start-display" class="date-display"></small>
+        </label>
+      </div>
+
+      <section class="panel import-panel" aria-labelledby="import-title">
+        <div class="panel-heading">
+          <div class="step-number">1</div>
+          <div>
+            <h2 id="import-title">Importar reservas</h2>
+            <p>Selecciona un archivo CSV o Excel de Rental Ninja.</p>
+          </div>
+        </div>
+        <input id="file-input" type="file" accept=".csv,.xlsx,.xls" hidden>
+        <p class="hint">Se usan la fecha de salida y el nombre del apartamento.</p>
+        <button class="primary-button import-file-button" id="import-button" type="button">Importar semana</button>
+        <div id="import-status" class="status-message" role="status" aria-live="polite"></div>
+      </section>
+
+      <section class="panel extra-panel" aria-labelledby="extra-title">
+        <div class="panel-heading">
+          <div class="step-number">+</div>
+          <div>
+            <h2 id="extra-title">Añadir limpieza extra</h2>
+            <p>Añade una salida al borrador y regenera los cuatro mensajes.</p>
+          </div>
+        </div>
+        <div class="form-grid extra-form">
+          <label>Día de la semana
+            <select id="extra-day"></select>
+          </label>
+          <label>Apartamento
+            <select id="extra-apartment"></select>
+          </label>
+          <label id="extra-jc-wrap" hidden>Asignar Casa JC
+            <select id="extra-jc-person">
+              <option value="">Automático</option>
+              <option value="Sara">Sara</option>
+              <option value="Manuela">Manuela</option>
+            </select>
+          </label>
+        </div>
+        <button id="add-extra-button" class="primary-button" type="button">Añadir y regenerar semana</button>
+        <p id="extra-status" class="status-message" role="status" aria-live="polite"></p>
+      </section>
+
+      <div class="section-title-row">
+        <div>
+          <p class="eyebrow">2 · REPARTO</p>
+          <h2>Mensajes de la semana</h2>
+        </div>
+        <button id="copy-all-button" class="text-button" type="button">Copiar todos</button>
+      </div>
+      <div id="manual-controls" class="manual-controls" hidden></div>
+      <div id="cards" class="cards-grid"></div>
+      <section class="save-row">
+        <p id="save-status" class="status-message" role="status" aria-live="polite"></p>
+        <button id="save-changes-button" class="primary-button" type="button">Guardar cambios en registro</button>
+      </section>
+
+      <details class="debug-panel">
+        <summary>Detalles y avisos <span id="debug-count" class="count-pill">0</span></summary>
+        <div id="debug-content" class="debug-content">Importa una tabla para ver los avisos de lectura y reparto.</div>
+      </details>
+    </section>
+
+    <section class="view" id="postpone-view" aria-labelledby="postpone-title" hidden>
+      <div class="page-heading">
+        <div>
+          <p class="eyebrow">CAMBIOS DE FECHA</p>
+          <h1 id="postpone-title">Posponer limpieza</h1>
+          <p class="intro">Mueve una limpieza a otra fecha y actualiza el reparto semanal si corresponde.</p>
+        </div>
+      </div>
+      <section class="panel">
+        <label class="field-label" for="postpone-cleaning">Limpieza actual</label>
+        <select id="postpone-cleaning" class="full-input"></select>
+        <div class="form-grid postpone-form">
+          <label>Nueva fecha
+            <input id="postpone-date" type="date">
+            <small id="postpone-date-display" class="date-display"></small>
+          </label>
+          <label>Limpiadora
+            <select id="postpone-person">
+              <option value="">Mantener asignación</option>
+              <option value="Sara">Sara</option>
+              <option value="Manuela">Manuela</option>
+              <option value="Marcela">Marcela</option>
+            </select>
+          </label>
+        </div>
+        <button id="postpone-button" class="primary-button" type="button">Posponer limpieza</button>
+        <p id="postpone-status" class="status-message" role="status" aria-live="polite"></p>
+      </section>
+    </section>
+
+    <section class="view" id="register-view" aria-labelledby="register-title" hidden>
+      <div class="page-heading">
+        <div>
+          <p class="eyebrow">HISTORIAL</p>
+          <h1 id="register-title">Registro y exportación</h1>
+          <p class="intro">Consulta, modifica y exporta las limpiezas guardadas en este dispositivo o Supabase.</p>
+        </div>
+      </div>
+      <section class="panel filter-panel">
+        <div class="form-grid register-filters">
+          <label>Desde<input id="filter-from" type="date"><small id="filter-from-display" class="date-display"></small></label>
+          <label>Hasta<input id="filter-to" type="date"><small id="filter-to-display" class="date-display"></small></label>
+          <label>Persona
+            <select id="filter-person">
+              <option value="">Todas</option>
+              <option>Lavandería</option>
+              <option>Manuela</option>
+              <option>Marcela</option>
+              <option>Sara</option>
+            </select>
+          </label>
+        </div>
+        <div class="filter-actions">
+          <button id="filter-this-month" class="secondary-button" type="button">Este mes</button>
+          <button id="filter-last-month" class="secondary-button" type="button">Mes pasado</button>
+          <button id="clear-record-dates" class="secondary-button" type="button">Limpiar fechas</button>
+          <button id="export-csv" class="primary-button" type="button">Exportar a CSV</button>
+        </div>
+      </section>
+      <div id="register-summary" class="summary-grid"></div>
+      <section class="panel record-editor" id="record-editor" hidden>
+        <h2 id="record-editor-title">Añadir limpieza</h2>
+        <div class="form-grid">
+          <label>Fecha<input id="record-date" type="date"><small id="record-date-display" class="date-display"></small></label>
+          <label>Apartamento<select id="record-apartment"></select></label>
+          <label>Limpiadora<select id="record-person"></select></label>
+          <label>Origen
+            <select id="record-origin">
+              <option value="manual">Manual</option>
+              <option value="extra">Extra</option>
+              <option value="pospuesta">Pospuesta</option>
+            </select>
+          </label>
+        </div>
+        <div class="filter-actions">
+          <button id="record-save" class="primary-button" type="button">Guardar limpieza</button>
+          <button id="record-cancel" class="secondary-button" type="button">Cancelar</button>
+        </div>
+        <p id="record-status" class="status-message" role="status" aria-live="polite"></p>
+      </section>
+      <div class="section-title-row register-heading">
+        <h2>Limpiezas filtradas</h2>
+        <button id="record-add" class="secondary-button" type="button">Añadir manualmente</button>
+      </div>
+      <div class="table-wrap">
+        <table class="records-table">
+          <thead><tr><th>Fecha</th><th>Apartamento</th><th>Limpiadora</th><th>Origen</th><th>Acciones</th></tr></thead>
+          <tbody id="records-body"></tbody>
+        </table>
+        <p id="records-empty" class="empty-state" hidden>No hay limpiezas que coincidan con los filtros.</p>
+      </div>
+    </section>
+
+    <section class="view" id="settings-view" aria-labelledby="settings-title" hidden>
+      <div class="page-heading">
+        <div>
+          <p class="eyebrow">PREFERENCIAS</p>
+          <h1 id="settings-title">Ajustes</h1>
+          <p class="intro">Edita el teléfono de lavandería para habilitar el envío.</p>
+        </div>
+      </div>
+      <section class="panel settings-panel">
+        <h2>Teléfonos de WhatsApp</h2>
+        <p class="settings-help">Incluye el prefijo del país, sin el signo + ni espacios.</p>
+        <label for="laundry-phone">Lavandería</label>
+        <div class="phone-input-row">
+          <span class="country-prefix">+</span>
+          <input id="laundry-phone" type="tel" inputmode="numeric" autocomplete="tel" placeholder="34…">
+        </div>
+        <div class="settings-readonly">
+          <p><span>Sara</span><strong>+34633913664</strong></p>
+          <p><span>Manuela</span><strong>+34665572322</strong></p>
+          <p><span>Marcela</span><strong>+34641496760</strong></p>
+        </div>
+        <button id="save-settings" class="primary-button" type="button">Guardar ajustes</button>
+        <p id="settings-status" class="status-message" role="status" aria-live="polite"></p>
+      </section>
+      <section class="panel">
+        <h2>Reparto fijo</h2>
+        <p class="settings-help">Lavandería prepara ropa para los 16 apartamentos. El reparto de limpieza permanece según la configuración.</p>
+        <div id="assignment-summary" class="assignment-summary"></div>
+      </section>
+      <details class="schema-help">
+        <summary>Esquema esperado en Supabase</summary>
+        <pre>create table public.limpiezas (
+  fecha_salida date not null,
+  apartamento text not null,
+  apartamento_norm text not null,
+  persona text not null,
+  origen text not null default 'reserva',
+  fecha_original date,
+  es_lavanderia boolean not null default false,
+  unique (fecha_salida, apartamento_norm)
+);</pre>
+        <p>Configura RLS y políticas adecuadas para tu uso. La anon key es pública en una app estática: no uses aquí una service_role key.</p>
+      </details>
+    </section>
+
+    <footer class="app-footer">
+      <span>Los datos se procesan en este dispositivo o en tu proyecto Supabase.</span>
+        <a class="supervisor-link" href="resumen.html" target="_blank" rel="noopener noreferrer">Abrir resumen de supervisión</a>
+        <details class="diagnostics">
+        <summary>Debug / Diagnóstico</summary>
+        <div class="diagnostics-body">
+          <div id="diagnostics-content" class="diagnostics-content"></div>
+          <div class="diagnostics-actions">
+            <button id="test-supabase" class="secondary-button" type="button">Probar conexión Supabase</button>
+            <button id="copy-log" class="secondary-button" type="button">Copiar log</button>
+            <button id="clear-local" class="secondary-button danger-button" type="button">Limpiar caché local</button>
+          </div>
+          <p id="diagnostics-status" class="status-message" role="status" aria-live="polite"></p>
+        </div>
+      </details>
+    </footer>
+  </main>
+</body>
+</html>

@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="es-ES">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f7f4">
+  <meta name="description" content="Resumen de solo lectura de las limpiezas semanales.">
+  <title>Resumen · Limpiezas</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="config.js" defer></script>
+  <script src="resumen.js" defer></script>
+</head>
+<body>
+  <main class="app-shell summary-shell">
+    <header class="topbar">
+      <div class="brand" aria-label="Limpiezas, resumen de supervisión">
+        <span class="brand-mark" aria-hidden="true">L</span>
+        <span><strong>Limpiezas</strong><small>Resumen de supervisión</small></span>
+      </div>
+      <span class="read-only-label">Solo lectura</span>
+    </header>
+
+    <nav class="summary-tabs" aria-label="Vistas del resumen">
+      <button id="weekly-tab" class="summary-tab is-active" type="button" aria-selected="true">Lista semanal</button>
+      <button id="query-tab" class="summary-tab" type="button" aria-selected="false">Consulta y exportación</button>
+    </nav>
+
+    <p id="connection-status" class="connection-status" role="status" aria-live="polite"></p>
+
+    <section id="weekly-panel" class="summary-panel is-active" aria-labelledby="weekly-title">
+      <div class="page-heading summary-page-heading">
+        <div>
+          <p class="eyebrow">SUPERVISIÓN</p>
+          <h1 id="weekly-title">Lista semanal</h1>
+          <p class="intro">Consulta el reparto de limpiezas sin modificar el registro.</p>
+        </div>
+      </div>
+
+      <div class="week-navigation" aria-label="Navegar por semanas">
+        <button id="previous-week" class="secondary-button week-nav-button" type="button" aria-label="Semana anterior">← Anterior</button>
+        <div class="week-range-wrap">
+          <strong id="week-range">Cargando semana…</strong>
+          <button id="current-week" class="text-button current-week-button" type="button">Semana actual</button>
+        </div>
+        <button id="next-week" class="secondary-button week-nav-button" type="button" aria-label="Semana siguiente">Siguiente →</button>
+      </div>
+
+      <section class="summary-metrics weekly-metrics" aria-label="Resumen general de la semana">
+        <article class="metric-card metric-total">
+          <span>Total de limpiezas</span>
+          <strong id="weekly-total-count">0</strong>
+        </article>
+        <article class="metric-card metric-laundry">
+          <span>Cambios de lavandería</span>
+          <strong id="weekly-laundry-count">0</strong>
+        </article>
+      </section>
+
+      <div class="summary-list-heading">
+        <div>
+          <p class="eyebrow">DETALLE</p>
+          <h2>Limpiezas por día</h2>
+        </div>
+        <button id="refresh-summary" class="secondary-button refresh-button" type="button">Actualizar datos</button>
+      </div>
+      <div id="weekly-groups" class="daily-groups"></div>
+    </section>
+
+    <section id="query-panel" class="summary-panel" aria-labelledby="query-title" hidden>
+      <div class="page-heading summary-page-heading">
+        <div>
+          <p class="eyebrow">CONSULTA</p>
+          <h1 id="query-title">Consulta y exportación</h1>
+          <p class="intro">Filtra las limpiezas por persona, apartamento y fechas.</p>
+        </div>
+      </div>
+
+      <section class="panel summary-filters query-filters" aria-label="Filtros de consulta">
+        <label>Limpiadora
+          <select id="person-filter">
+            <option value="">Todas</option>
+            <option>Manuela</option>
+            <option>Marcela</option>
+            <option>Sara</option>
+          </select>
+        </label>
+        <label>Apartamento
+          <select id="apartment-filter">
+            <option value="">Todos los apartamentos</option>
+          </select>
+        </label>
+        <label>Desde
+          <input id="summary-from" type="date">
+          <small id="summary-from-display" class="date-display"></small>
+        </label>
+        <label>Hasta
+          <input id="summary-to" type="date">
+          <small id="summary-to-display" class="date-display"></small>
+        </label>
+        <button id="clear-summary-filters" class="secondary-button clear-date-button" type="button">Limpiar</button>
+      </section>
+
+      <div class="summary-query-actions" aria-label="Exportar o imprimir">
+        <button id="export-summary-csv" class="secondary-button summary-action-button" type="button">Exportar CSV</button>
+        <button id="print-summary" class="secondary-button summary-action-button" type="button">Imprimir / PDF</button>
+      </div>
+
+      <section class="summary-metrics query-metrics" aria-label="Resumen filtrado">
+        <article class="metric-card metric-total">
+          <span>Total de limpiezas</span>
+          <strong id="total-count">0</strong>
+        </article>
+        <article class="metric-card metric-laundry">
+          <span>Cambios de lavandería</span>
+          <strong id="laundry-count">0</strong>
+        </article>
+        <article class="metric-card">
+          <span>Manuela</span>
+          <strong id="manuela-count">0</strong>
+        </article>
+        <article class="metric-card">
+          <span>Marcela</span>
+          <strong id="marcela-count">0</strong>
+        </article>
+        <article class="metric-card">
+          <span>Sara</span>
+          <strong id="sara-count">0</strong>
+        </article>
+      </section>
+
+      <div class="summary-list-heading">
+        <div>
+          <p class="eyebrow">RESULTADOS</p>
+          <h2>Limpiezas filtradas</h2>
+        </div>
+        <span id="visible-count" class="summary-visible-count">0 limpiezas</span>
+      </div>
+      <div id="query-groups" class="daily-groups"></div>
+    </section>
+
+    <footer class="app-footer summary-footer">
+      <span>Vista de solo lectura</span>
+    </footer>
+  </main>
+</body>
+</html>
