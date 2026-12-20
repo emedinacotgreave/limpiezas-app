@@ -300,29 +300,79 @@
     };
   }
 
-  function getColumnIndex(headers, pattern) {
-    return headers.findIndex((header) => pattern.test(normalized(header)));
+  function isExcludedApartmentHeader(header) {
+    const value = normalized(header);
+    const excluded = [
+      "reference", "status", "source", "reservation date", "client name", "client email",
+      "ref", "code", "codigo", "confirmation", "confirmacion", "reserva", "booking",
+      "locator", "localizador", "estado", "email", "client"
+    ];
+    return excluded.some((term) => value.includes(term)) || /(^| )id( |$)/.test(value);
+  }
+
+  function findPreferredHeader(headers, preferredNames, allowContains = false) {
+    const normalizedHeaders = headers.map((header) => normalized(header));
+    for (const name of preferredNames) {
+      const index = normalizedHeaders.findIndex((header) => header === name);
+      if (index >= 0) return index;
+    }
+    if (!allowContains) return -1;
+    for (const name of preferredNames) {
+      const index = normalizedHeaders.findIndex((header) => header.includes(name));
+      if (index >= 0) return index;
+    }
+    return -1;
+  }
+
+  function findApartmentColumn(headers) {
+    const safeHeaders = headers.map((header, index) => ({ header, index }))
+      .filter(({ header }) => !isExcludedApartmentHeader(header));
+    const rentalIndex = safeHeaders.find(({ header }) => normalized(header) === "rental")?.index;
+    if (rentalIndex !== undefined) return rentalIndex;
+
+    const alternatives = [
+      "property", "apartment", "apartamento", "alojamiento", "unit", "unidad",
+      "listing", "anuncio", "accommodation", "nombre"
+    ];
+    const safeNames = safeHeaders.map(({ header }) => header);
+    const selected = findPreferredHeader(safeNames, alternatives, true);
+    return selected < 0 ? -1 : safeHeaders[selected].index;
+  }
+
+  function findDepartureColumn(headers) {
+    const safeHeaders = headers.map((header) => normalized(header));
+    const isAllowedDeparture = (header) =>
+      !header.includes("reservation date") && !header.includes("arrival");
+    const safeIndices = safeHeaders.map((header, index) => isAllowedDeparture(header) ? index : -1)
+      .filter((index) => index >= 0);
+    const safeNames = safeIndices.map((index) => safeHeaders[index]);
+    const exactDeparture = safeNames.findIndex((header) => header === "departure");
+    if (exactDeparture >= 0) return safeIndices[exactDeparture];
+    const aliases = ["check out", "checkout", "salida"];
+    const exactAlias = findPreferredHeader(safeNames, aliases);
+    if (exactAlias >= 0) return safeIndices[exactAlias];
+    const containedAlias = findPreferredHeader(safeNames, aliases, true);
+    if (containedAlias >= 0) return safeIndices[containedAlias];
+    const legacyNames = ["fecha salida", "departure date", "depart", "end date"];
+    const legacyMatch = findPreferredHeader(safeNames, legacyNames, true);
+    return legacyMatch < 0 ? -1 : safeIndices[legacyMatch];
   }
 
   function identifyColumns(rows) {
-    const headers = rows[0].map((cell) => String(cell || ""));
-    const dateIndex = getColumnIndex(headers, /(^| )(fecha )?(salida|check out|checkout|departure|depart|end date)( |$)/);
-    const apartmentIndex = getColumnIndex(headers, /(apartamento|apartment|property|alojamiento|unidad|unit|accommodation|listing|nombre del alojamiento)/);
-    if (dateIndex >= 0 && apartmentIndex >= 0) return { headerIndex: 0, dateIndex, apartmentIndex };
-
-    const likelyHeaderIndex = rows.slice(0, 5).findIndex((row) =>
-      row.some((cell) => /(salida|checkout|check out|departure)/i.test(String(cell))) &&
-      row.some((cell) => /(apartamento|apartment|property|alojamiento|unidad|unit)/i.test(String(cell)))
-    );
-    if (likelyHeaderIndex >= 0) {
-      const rowHeaders = rows[likelyHeaderIndex].map((cell) => String(cell || ""));
-      return {
-        headerIndex: likelyHeaderIndex,
-        dateIndex: getColumnIndex(rowHeaders, /(salida|check out|checkout|departure|depart)/),
-        apartmentIndex: getColumnIndex(rowHeaders, /(apartamento|apartment|property|alojamiento|unidad|unit|accommodation|listing)/)
-      };
+    const scanLimit = Math.min(rows.length, 5);
+    let recognizedHeader = null;
+    for (let headerIndex = 0; headerIndex < scanLimit; headerIndex += 1) {
+      const headers = rows[headerIndex].map((cell) => String(cell || ""));
+      const dateIndex = findDepartureColumn(headers);
+      const apartmentIndex = findApartmentColumn(headers);
+      if (dateIndex >= 0 && apartmentIndex >= 0) return { headerIndex, dateIndex, apartmentIndex };
+      const normalizedHeaders = headers.map((header) => normalized(header));
+      const isRentalHeader = normalizedHeaders.some((header) =>
+        ["reference", "status", "source", "reservation date", "rental", "arrival", "departure", "client name", "client email"].includes(header)
+      );
+      if (isRentalHeader && !recognizedHeader) recognizedHeader = { headerIndex, dateIndex, apartmentIndex };
     }
-    return null;
+    return recognizedHeader;
   }
 
   function rowsToReservations(rows) {
@@ -330,12 +380,21 @@
     const reservations = [];
     const issues = [];
 
-    if (columns && columns.dateIndex >= 0 && columns.apartmentIndex >= 0) {
+    if (columns) {
+      if (columns.dateIndex < 0 || columns.apartmentIndex < 0) {
+        issues.push("No se encontraron columnas válidas de salida (DEPARTURE/check-out/salida) y apartamento (RENTAL u otra columna admitida).");
+        const dataRows = Math.max(0, rows.length - columns.headerIndex - 1);
+        return { reservations, issues, read: dataRows, ignored: dataRows };
+      }
       for (let index = columns.headerIndex + 1; index < rows.length; index += 1) {
         const row = rows[index];
         const date = parseDate(row[columns.dateIndex]);
         const apartment = String(row[columns.apartmentIndex] || "").trim();
         if (!date && !apartment) continue;
+        if (isReservationCode(apartment)) {
+          issues.push(`Fila ${index + 1}: se ignoró «${apartment}» porque parece un código de reserva, no un apartamento.`);
+          continue;
+        }
         if (!date) {
           issues.push(`Fila ${index + 1}: no se reconoció la fecha de salida (${apartment || "apartamento vacío"}).`);
           continue;
@@ -358,8 +417,17 @@
     return { reservations, issues, read: rows.length, ignored: Math.max(0, rows.length - reservations.length) };
   }
 
+  function isReservationCode(value) {
+    return /^[A-Za-z0-9]{8,12}$/.test(String(value || "").trim());
+  }
+
   function addReservation(rawName, date, reservations, issues, lineNumber) {
-    const apartment = matchApartment(rawName);
+    const rawValue = String(rawName || "").trim();
+    if (isReservationCode(rawValue)) {
+      issues.push(`Fila ${lineNumber}: se ignoró «${rawValue}» porque parece un código de reserva, no un apartamento.`);
+      return;
+    }
+    const apartment = matchApartment(rawValue);
     if (apartment === "REVIEW_JC") {
       issues.push(`Fila ${lineNumber}: «${rawName}» necesita revisión. Indica Joaquín Costa 1 o Joaquín Costa ático.`);
     } else if (!apartment) {
@@ -867,8 +935,9 @@
       renderCards();
       refreshPostponeOptions();
       renderRegister();
-      const message = `${result.reservations.length} salida(s) importada(s). ${state.debug.length ? `${state.debug.length} aviso(s); consulta «Detalles y avisos».` : "Revisa las tarjetas antes de enviar."}`;
-      setStatus(message);
+      const codeWarnings = result.issues.filter((issue) => issue.includes("código de reserva"));
+      const message = `${result.reservations.length} salida(s) importada(s). ${state.debug.length ? `${state.debug.length} aviso(s); consulta «Detalles y avisos».` : "Revisa las tarjetas antes de enviar."}${codeWarnings.length ? ` ${codeWarnings.join(" ")}` : ""}`;
+      setStatus(message, codeWarnings.length > 0);
       return result.reservations.map((row) => merged.get(rowKey(row))).filter(Boolean);
     } else {
       renderCards();
