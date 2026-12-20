@@ -57,10 +57,10 @@
       const input = $(`#${id}`);
       const display = $(`#${id}-display`);
       const rawValue = input.value.trim();
-      const isoValue = rawValue ? parseEuropeanDate(rawValue) : "";
-      let error = rawValue && !isoValue ? "Usa el formato dd/mm/aaaa." : "";
+      const isoValue = rawValue ? parseFilterDate(rawValue) : "";
+      let error = rawValue && !isoValue ? "Selecciona una fecha válida." : "";
       if (!error && id === "summary-to") {
-        const fromValue = parseEuropeanDate($("#summary-from").value.trim());
+        const fromValue = parseFilterDate($("#summary-from").value.trim());
         if (fromValue && isoValue && fromValue > isoValue) {
           error = "Hasta debe ser igual o posterior a Desde.";
         }
@@ -71,12 +71,14 @@
     });
   }
 
-  function parseEuropeanDate(value) {
-    const match = String(value || "").trim().match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
-    if (!match) return "";
-    const year = Number(match[3]);
-    const month = Number(match[2]) - 1;
-    const day = Number(match[1]);
+  function parseFilterDate(value) {
+    const text = String(value || "").trim();
+    const iso = text.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    const european = text.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+    if (!iso && !european) return "";
+    const year = Number(iso ? iso[1] : european[3]);
+    const month = Number(iso ? iso[2] : european[2]) - 1;
+    const day = Number(iso ? iso[3] : european[1]);
     const date = new Date(year, month, day);
     return date.getFullYear() === year && date.getMonth() === month && date.getDate() === day
       ? dateValue(date)
@@ -187,8 +189,8 @@
   function queryRange() {
     const fromText = $("#summary-from").value.trim();
     const toText = $("#summary-to").value.trim();
-    const from = fromText ? parseEuropeanDate(fromText) : "";
-    const to = toText ? parseEuropeanDate(toText) : "";
+    const from = fromText ? parseFilterDate(fromText) : "";
+    const to = toText ? parseFilterDate(toText) : "";
     return {
       from,
       to,
