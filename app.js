@@ -260,7 +260,9 @@
   function rowsFromHtmlTable(text) {
     if (!/<table[\s>]/i.test(text)) return [];
     const documentFromFile = new DOMParser().parseFromString(text, "text/html");
-    return Array.from(documentFromFile.querySelectorAll("table tr"))
+    const firstTable = documentFromFile.querySelector("table");
+    if (!firstTable) return [];
+    return Array.from(firstTable.querySelectorAll("tr"))
       .map((row) => Array.from(row.querySelectorAll("th, td"), (cell) => cell.textContent.trim()))
       .filter((row) => row.some(Boolean));
   }
@@ -270,7 +272,7 @@
     let spreadsheetError = null;
     try {
       const XLSX = await ensureSheetJS();
-      const workbook = XLSX.read(data, { type: "array", cellDates: true });
+      const workbook = XLSX.read(data, { type: "array", cellDates: true, sheets: 0 });
       const firstSheetName = workbook.SheetNames[0];
       if (!firstSheetName) throw new Error("El archivo no contiene ninguna hoja.");
       const rows = XLSX.utils.sheet_to_json(workbook.Sheets[firstSheetName], {
@@ -301,16 +303,6 @@
     };
   }
 
-  function isExcludedApartmentHeader(header) {
-    const value = normalized(header);
-    const excluded = [
-      "reference", "status", "source", "reservation date", "client name", "client email",
-      "ref", "code", "codigo", "confirmation", "confirmacion", "reserva", "booking",
-      "locator", "localizador", "estado", "email", "client"
-    ];
-    return excluded.some((term) => value.includes(term)) || /(^| )id( |$)/.test(value);
-  }
-
   function findPreferredHeader(headers, preferredNames, allowContains = false) {
     const normalizedHeaders = headers.map((header) => normalized(header));
     for (const name of preferredNames) {
@@ -326,37 +318,11 @@
   }
 
   function findApartmentColumn(headers) {
-    const safeHeaders = headers.map((header, index) => ({ header, index }))
-      .filter(({ header }) => !isExcludedApartmentHeader(header));
-    const rentalIndex = safeHeaders.find(({ header }) => normalized(header) === "rental")?.index;
-    if (rentalIndex !== undefined) return rentalIndex;
-
-    const alternatives = [
-      "property", "apartment", "apartamento", "alojamiento", "unit", "unidad",
-      "listing", "anuncio", "accommodation", "nombre"
-    ];
-    const safeNames = safeHeaders.map(({ header }) => header);
-    const selected = findPreferredHeader(safeNames, alternatives, true);
-    return selected < 0 ? -1 : safeHeaders[selected].index;
+    return headers.findIndex((header) => normalized(header) === "rental");
   }
 
   function findDepartureColumn(headers) {
-    const safeHeaders = headers.map((header) => normalized(header));
-    const isAllowedDeparture = (header) =>
-      !header.includes("reservation date") && !header.includes("arrival");
-    const safeIndices = safeHeaders.map((header, index) => isAllowedDeparture(header) ? index : -1)
-      .filter((index) => index >= 0);
-    const safeNames = safeIndices.map((index) => safeHeaders[index]);
-    const exactDeparture = safeNames.findIndex((header) => header === "departure");
-    if (exactDeparture >= 0) return safeIndices[exactDeparture];
-    const aliases = ["check out", "checkout", "salida"];
-    const exactAlias = findPreferredHeader(safeNames, aliases);
-    if (exactAlias >= 0) return safeIndices[exactAlias];
-    const containedAlias = findPreferredHeader(safeNames, aliases, true);
-    if (containedAlias >= 0) return safeIndices[containedAlias];
-    const legacyNames = ["fecha salida", "departure date", "depart", "end date"];
-    const legacyMatch = findPreferredHeader(safeNames, legacyNames, true);
-    return legacyMatch < 0 ? -1 : safeIndices[legacyMatch];
+    return headers.findIndex((header) => normalized(header) === "departure");
   }
 
   function identifyColumns(rows) {
@@ -371,9 +337,18 @@
       const isRentalHeader = normalizedHeaders.some((header) =>
         ["reference", "status", "source", "reservation date", "rental", "arrival", "departure", "client name", "client email"].includes(header)
       );
-      if (isRentalHeader && !recognizedHeader) recognizedHeader = { headerIndex, dateIndex, apartmentIndex };
+      if ((isRentalHeader || dateIndex >= 0 || apartmentIndex >= 0) && !recognizedHeader) {
+        recognizedHeader = { headerIndex, dateIndex, apartmentIndex };
+      }
     }
-    return recognizedHeader;
+    if (recognizedHeader) {
+      return {
+        ...recognizedHeader,
+        apartmentIndex: recognizedHeader.apartmentIndex >= 0 ? recognizedHeader.apartmentIndex : 4,
+        dateIndex: recognizedHeader.dateIndex >= 0 ? recognizedHeader.dateIndex : 7
+      };
+    }
+    return rows.length ? { headerIndex: 0, apartmentIndex: 4, dateIndex: 7 } : null;
   }
 
   function logXlsImportDiagnostics(rows, fileName) {
@@ -386,12 +361,15 @@
     const apartmentColumn = apartmentIndex >= 0 ? headers[apartmentIndex] : "(ninguna detectada)";
     const departureColumn = dateIndex >= 0 ? headers[dateIndex] : "(ninguna detectada)";
     const referenceIndex = findPreferredHeader(headers, ["reference"]);
-    const invalidApartmentRows = apartmentIndex < 0
-      ? ["No se detectó una columna de apartamento."]
+    const matchingReferenceRows = apartmentIndex < 0 || dateIndex < 0 || referenceIndex < 0
+      ? []
       : rows.slice(headerIndex + 1).reduce((invalidRows, row, offset) => {
         const apartment = String(row[apartmentIndex] || "").trim();
         const reference = referenceIndex >= 0 ? String(row[referenceIndex] || "").trim() : "";
-        if (!apartment || (reference && normalized(apartment) === normalized(reference))) invalidRows.push(headerIndex + offset + 2);
+        const departure = parseDate(row[dateIndex]);
+        if (apartment && departure && reference && normalized(apartment) === normalized(reference)) {
+          invalidRows.push(headerIndex + offset + 2);
+        }
         return invalidRows;
       }, []);
 
@@ -405,11 +383,8 @@
       selectedDepartureColumn: { name: departureColumn, index: dateIndex }
     });
 
-    if (!invalidApartmentRows.length) return null;
-    const rowDetails = invalidApartmentRows.length
-      ? ` Fila(s) ${invalidApartmentRows.join(", ")}: el valor de apartamento está vacío o coincide con REFERENCE.`
-      : "";
-    return `Revisa el archivo .xls: se eligió la columna «${apartmentColumn}» para apartamento.${rowDetails}`;
+    if (!matchingReferenceRows.length) return null;
+    return `Revisa el archivo .xls: se eligió la columna «${apartmentColumn}» para apartamento. En las fila(s) ${matchingReferenceRows.join(", ")}, el apartamento coincide con REFERENCE.`;
   }
 
   function rowsToReservations(rows) {
@@ -423,22 +398,25 @@
         const dataRows = Math.max(0, rows.length - columns.headerIndex - 1);
         return { reservations, issues, read: dataRows, ignored: dataRows };
       }
+      let consideredRows = 0;
       for (let index = columns.headerIndex + 1; index < rows.length; index += 1) {
         const row = rows[index];
-        const date = parseDate(row[columns.dateIndex]);
         const apartment = String(row[columns.apartmentIndex] || "").trim();
-        if (!date && !apartment) continue;
+        const rawDeparture = row[columns.dateIndex];
+        if (!apartment || rawDeparture === undefined || rawDeparture === null || String(rawDeparture).trim() === "") continue;
+        consideredRows += 1;
+        const date = parseDate(rawDeparture);
         if (isReservationCode(apartment)) {
           issues.push(`Fila ${index + 1}: se ignoró «${apartment}» porque parece un código de reserva, no un apartamento.`);
           continue;
         }
         if (!date) {
-          issues.push(`Fila ${index + 1}: no se reconoció la fecha de salida (${apartment || "apartamento vacío"}).`);
+          issues.push(`Fila ${index + 1}: no se reconoció la fecha de salida (${String(rawDeparture).trim()}).`);
           continue;
         }
         addReservation(apartment, date, reservations, issues, index + 1);
       }
-      return { reservations, issues, read: Math.max(0, rows.length - columns.headerIndex - 1), ignored: Math.max(0, rows.length - columns.headerIndex - 1 - reservations.length) };
+      return { reservations, issues, read: consideredRows, ignored: Math.max(0, consideredRows - reservations.length) };
     }
 
     for (let index = 0; index < rows.length; index += 1) {
