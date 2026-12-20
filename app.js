@@ -4,6 +4,8 @@
   const config = window.APP_CONFIG;
   const PEOPLE = ["Lavandería", "Manuela", "Marcela", "Sara"];
   const WEEKDAYS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
+  const SHEETJS_CDN_URL = "https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js";
+  let sheetJsLoadPromise = null;
   const STORAGE = {
     phones: "limpiezas.phones.v1",
     assignments: "limpiezas.casa-jc.v1",
@@ -224,6 +226,78 @@
     if (!lines.length) return [];
     const delimiter = detectDelimiter(lines[0]);
     return lines.map((line) => splitDelimitedLine(line, delimiter));
+  }
+
+  function ensureSheetJS() {
+    if (window.XLSX) return Promise.resolve(window.XLSX);
+    if (sheetJsLoadPromise) return sheetJsLoadPromise;
+    sheetJsLoadPromise = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = SHEETJS_CDN_URL;
+      script.async = true;
+      script.onload = () => {
+        if (window.XLSX) resolve(window.XLSX);
+        else reject(new Error("SheetJS se cargó, pero no se encontró window.XLSX."));
+      };
+      script.onerror = () => reject(new Error(`No se pudo cargar SheetJS desde ${SHEETJS_CDN_URL}.`));
+      document.head.append(script);
+    }).catch((error) => {
+      sheetJsLoadPromise = null;
+      throw error;
+    });
+    return sheetJsLoadPromise;
+  }
+
+  function decodeFileText(data) {
+    const bytes = new Uint8Array(data);
+    const encoding = bytes[0] === 0xff && bytes[1] === 0xfe
+      ? "utf-16le"
+      : (bytes[0] === 0xfe && bytes[1] === 0xff ? "utf-16be" : "utf-8");
+    return new TextDecoder(encoding).decode(data).replace(/^\uFEFF/, "");
+  }
+
+  function rowsFromHtmlTable(text) {
+    if (!/<table[\s>]/i.test(text)) return [];
+    const documentFromFile = new DOMParser().parseFromString(text, "text/html");
+    return Array.from(documentFromFile.querySelectorAll("table tr"))
+      .map((row) => Array.from(row.querySelectorAll("th, td"), (cell) => cell.textContent.trim()))
+      .filter((row) => row.some(Boolean));
+  }
+
+  async function readImportFile(file, extension) {
+    const data = await file.arrayBuffer();
+    let spreadsheetError = null;
+    try {
+      const XLSX = await ensureSheetJS();
+      const workbook = XLSX.read(data, { type: "array", cellDates: true });
+      const firstSheetName = workbook.SheetNames[0];
+      if (!firstSheetName) throw new Error("El archivo no contiene ninguna hoja.");
+      const rows = XLSX.utils.sheet_to_json(workbook.Sheets[firstSheetName], {
+        header: 1,
+        raw: true,
+        defval: ""
+      });
+      if (!rows.length) throw new Error("La hoja del archivo está vacía.");
+      return { rows, warnings: [] };
+    } catch (error) {
+      spreadsheetError = error;
+    }
+
+    if (!["csv", "xls"].includes(extension)) throw spreadsheetError;
+
+    const text = decodeFileText(data);
+    const htmlRows = extension === "xls" ? rowsFromHtmlTable(text) : [];
+    const fallbackRows = htmlRows.length ? htmlRows : parsePastedRows(text);
+    if (!fallbackRows.length) {
+      const fallbackDescription = extension === "xls"
+        ? "El respaldo como texto/HTML/CSV no encontró filas legibles."
+        : "El respaldo CSV no encontró filas legibles.";
+      throw new Error(`${spreadsheetError.name || "Error"}: ${spreadsheetError.message}. ${fallbackDescription}`);
+    }
+    return {
+      rows: fallbackRows,
+      warnings: [`SheetJS no pudo interpretar el archivo (${spreadsheetError.name || "Error"}: ${spreadsheetError.message}); se usó lectura de respaldo ${htmlRows.length ? "HTML" : "texto/CSV"}.`]
+    };
   }
 
   function getColumnIndex(headers, pattern) {
@@ -762,17 +836,17 @@
     });
   }
 
-  function importRows(rows) {
+  function importRows(rows, sourceWarnings = []) {
     const result = rowsToReservations(rows);
     state.parseSummary = {
       read: result.read,
       imported: result.reservations.length,
       ignored: result.ignored,
-      warnings: result.issues.slice()
+      warnings: sourceWarnings.concat(result.issues)
     };
     try { localStorage.setItem(STORAGE.parse, JSON.stringify(state.parseSummary)); }
     catch (error) { console.warn("No se pudo guardar el resumen de importación.", error); }
-    state.debug = result.issues;
+    state.debug = sourceWarnings.concat(result.issues);
     if (result.reservations.length) {
       const merged = new Map(state.importedRows.map((row) => [rowKey(row), cleanRow(row)]));
       result.reservations.forEach((row) => {
@@ -798,7 +872,9 @@
       return result.reservations.map((row) => merged.get(rowKey(row))).filter(Boolean);
     } else {
       renderCards();
-      setStatus("No se pudo importar ninguna salida. Revisa las columnas y el formato de la tabla.", true);
+      const detail = result.issues.join(" ") || "No se encontraron filas con fecha de salida y apartamento.";
+      pushError("Importación", detail);
+      setStatus(`No se pudo importar ninguna salida: ${detail}`, true);
       return [];
     }
   }
@@ -816,21 +892,19 @@
       if (!["csv", "xlsx", "xls"].includes(extension)) {
         throw new Error("Selecciona un archivo CSV o Excel (.csv, .xlsx, .xls).");
       }
-      let rows;
-      if (extension === "xlsx" || extension === "xls") {
-        if (!window.XLSX) throw new Error("No se pudo cargar el lector de Excel. Comprueba la conexión e inténtalo de nuevo.");
-        const data = await file.arrayBuffer();
-        const workbook = window.XLSX.read(data, { type: "array", cellDates: true });
-        const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
-        rows = window.XLSX.utils.sheet_to_json(firstSheet, { header: 1, raw: true, defval: "" });
-      } else {
-        rows = parsePastedRows(await file.text());
+      const { rows, warnings } = await readImportFile(file, extension);
+      const importedRows = importRows(rows, warnings);
+      if (!importedRows.length && warnings.length) {
+        throw new Error(`${warnings.join(" ")} ${$("#import-status").textContent}`);
       }
-      const importedRows = importRows(rows);
       if (importedRows.length) await saveImportedRows(importedRows);
     } catch (error) {
       console.error("Error al leer el archivo de reservas.", error);
-      setStatus(error.message || "No se pudo leer el archivo.", true);
+      const details = `${error.name || "Error"}: ${error.message || String(error)}`;
+      state.debug = [details];
+      renderCards();
+      pushError("Importación", details);
+      setStatus(`Error al importar ${file.name}: ${details}`, true);
     } finally {
       $("#file-input").value = "";
     }
