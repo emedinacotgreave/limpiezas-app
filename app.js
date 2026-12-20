@@ -5,6 +5,7 @@
   const PEOPLE = ["Lavandería", "Manuela", "Marcela", "Sara"];
   const WEEKDAYS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
   const SHEETJS_CDN_URL = "https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js";
+  const BUILD_INFO = { version: "2026.12.20-import-diagnostics", date: "2026-12-20" };
   let sheetJsLoadPromise = null;
   const STORAGE = {
     phones: "limpiezas.phones.v1",
@@ -373,6 +374,42 @@
       if (isRentalHeader && !recognizedHeader) recognizedHeader = { headerIndex, dateIndex, apartmentIndex };
     }
     return recognizedHeader;
+  }
+
+  function logXlsImportDiagnostics(rows, fileName) {
+    const columns = identifyColumns(rows);
+    const headerIndex = columns?.headerIndex ?? 0;
+    const headers = (rows[headerIndex] || []).map((cell) => String(cell || "").trim());
+    const firstRawRow = rows[headerIndex + 1] || [];
+    const apartmentIndex = columns?.apartmentIndex ?? -1;
+    const dateIndex = columns?.dateIndex ?? -1;
+    const apartmentColumn = apartmentIndex >= 0 ? headers[apartmentIndex] : "(ninguna detectada)";
+    const departureColumn = dateIndex >= 0 ? headers[dateIndex] : "(ninguna detectada)";
+    const referenceIndex = findPreferredHeader(headers, ["reference"]);
+    const invalidApartmentRows = apartmentIndex < 0
+      ? ["No se detectó una columna de apartamento."]
+      : rows.slice(headerIndex + 1).reduce((invalidRows, row, offset) => {
+        const apartment = String(row[apartmentIndex] || "").trim();
+        const reference = referenceIndex >= 0 ? String(row[referenceIndex] || "").trim() : "";
+        if (!apartment || (reference && normalized(apartment) === normalized(reference))) invalidRows.push(headerIndex + offset + 2);
+        return invalidRows;
+      }, []);
+
+    console.log("[Rental Ninja .xls importación]", {
+      file: fileName,
+      buildVersion: BUILD_INFO.version,
+      buildDate: BUILD_INFO.date,
+      detectedHeaders: headers,
+      firstRawRow,
+      selectedApartmentColumn: { name: apartmentColumn, index: apartmentIndex },
+      selectedDepartureColumn: { name: departureColumn, index: dateIndex }
+    });
+
+    if (!invalidApartmentRows.length) return null;
+    const rowDetails = invalidApartmentRows.length
+      ? ` Fila(s) ${invalidApartmentRows.join(", ")}: el valor de apartamento está vacío o coincide con REFERENCE.`
+      : "";
+    return `Revisa el archivo .xls: se eligió la columna «${apartmentColumn}» para apartamento.${rowDetails}`;
   }
 
   function rowsToReservations(rows) {
@@ -956,20 +993,27 @@
 
   async function loadFile(file) {
     if (!file) return;
+    let xlsDiagnostic = null;
     try {
       const extension = file.name.split(".").pop().toLowerCase();
       if (!["csv", "xlsx", "xls"].includes(extension)) {
         throw new Error("Selecciona un archivo CSV o Excel (.csv, .xlsx, .xls).");
       }
       const { rows, warnings } = await readImportFile(file, extension);
+      if (extension === "xls") xlsDiagnostic = logXlsImportDiagnostics(rows, file.name);
       const importedRows = importRows(rows, warnings);
       if (!importedRows.length && warnings.length) {
         throw new Error(`${warnings.join(" ")} ${$("#import-status").textContent}`);
       }
       if (importedRows.length) await saveImportedRows(importedRows);
+      if (xlsDiagnostic) {
+        state.debug = state.debug.concat(xlsDiagnostic);
+        pushError("Importación .xls", xlsDiagnostic);
+        setStatus(xlsDiagnostic, true);
+      }
     } catch (error) {
       console.error("Error al leer el archivo de reservas.", error);
-      const details = `${error.name || "Error"}: ${error.message || String(error)}`;
+      const details = `${error.name || "Error"}: ${error.message || String(error)}${xlsDiagnostic ? ` ${xlsDiagnostic}` : ""}`;
       state.debug = [details];
       renderCards();
       pushError("Importación", details);
