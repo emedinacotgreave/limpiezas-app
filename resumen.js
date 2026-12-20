@@ -116,10 +116,14 @@
 
   function personFor(row) {
     if (PEOPLE.includes(row.person)) return row.person;
-    if (row.apartment === "Casa JC") {
+    if (row.apartment === "Casa JC" || row.apartment === "Casa Joaquín Costa") {
       try {
         const overrides = JSON.parse(localStorage.getItem("limpiezas.casa-jc-overrides.v1") || "{}");
-        if (PEOPLE.includes(overrides[row.date])) return overrides[row.date];
+        const key = row.apartment === "Casa JC"
+          ? row.date
+          : `${row.date}|${normalizeName(row.apartment)}`;
+        const override = overrides[key] || (row.apartment === "Casa JC" ? overrides[row.date] : "");
+        if (PEOPLE.includes(override)) return override;
       } catch (error) {
         console.warn("No se pudo leer el reparto local de Casa JC.", error);
       }

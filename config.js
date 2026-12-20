@@ -24,7 +24,8 @@ window.APP_CONFIG = {
     "Lecha Marzo",
     "Joaquín Costa 1",
     "Joaquín Costa ático",
-    "Casa JC"
+    "Casa JC",
+    "Casa Joaquín Costa"
   ],
   assignments: {
     "Santa Cruz 1": "Marcela",
@@ -41,6 +42,7 @@ window.APP_CONFIG = {
     "Trajano": "Manuela",
     "Lecha Marzo": "Manuela",
     "Joaquín Costa 1": "Manuela",
-    "Joaquín Costa ático": "Manuela"
+    "Joaquín Costa ático": "Manuela",
+    "Casa Joaquín Costa": "Sara"
   }
 };

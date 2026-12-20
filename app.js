@@ -11,6 +11,7 @@
     phones: "limpiezas.phones.v1",
     assignments: "limpiezas.casa-jc.v1",
     overrides: "limpiezas.casa-jc-overrides.v1",
+    reassigned: "limpiezas.assignment-overrides.v1",
     records: "limpiezas.records.v1",
     baseline: "limpiezas.records-baseline.v1",
     deleted: "limpiezas.records-deleted.v1",
@@ -21,7 +22,6 @@
     weekStart: mondayOf(new Date()),
     importedRows: [],
     debug: [],
-    lastAssignments: readJson(STORAGE.assignments, []),
     baseline: new Map(),
     editingKey: null,
     parseSummary: readJson(STORAGE.parse, { read: 0, imported: 0, ignored: 0, warnings: [] }),
@@ -59,6 +59,54 @@
     return date ? `${date}|${normalized(row.apartment).replace(/\s+/g, " ")}` : "";
   }
 
+  function isSharedCleaningApartment(apartment) {
+    return apartment === "Casa JC" || apartment === "Casa Joaquín Costa";
+  }
+
+  function assignmentOverrideKey(apartment, date) {
+    const dateKeyValue = normalizeDate(date);
+    return apartment === "Casa JC" ? dateKeyValue : `${dateKeyValue}|${normalized(apartment).replace(/\s+/g, " ")}`;
+  }
+
+  function assignmentOverrideFor(overrides, apartment, date) {
+    return overrides[assignmentOverrideKey(apartment, date)] ||
+      (apartment === "Casa JC" ? overrides[normalizeDate(date)] : "");
+  }
+
+  function reassignmentFor(row) {
+    const person = readJson(STORAGE.reassigned, {})[rowKey(row)];
+    return ["Manuela", "Marcela", "Sara"].includes(person) ? person : "";
+  }
+
+  function moveReassignment(previousRow, nextRow) {
+    const previousKey = rowKey(previousRow);
+    const nextKey = rowKey(nextRow);
+    if (!previousKey || previousKey === nextKey) return;
+    const reassignments = readJson(STORAGE.reassigned, {});
+    if (!reassignments[previousKey]) return;
+    reassignments[nextKey] = reassignments[previousKey];
+    delete reassignments[previousKey];
+    try {
+      localStorage.setItem(STORAGE.reassigned, JSON.stringify(reassignments));
+    } catch (error) {
+      console.error("No se pudo actualizar la clave de la reasignación local.", error);
+      pushError("localStorage", error.message || String(error));
+    }
+  }
+
+  function removeReassignment(row) {
+    const key = rowKey(row);
+    const reassignments = readJson(STORAGE.reassigned, {});
+    if (!Object.prototype.hasOwnProperty.call(reassignments, key)) return;
+    delete reassignments[key];
+    try {
+      localStorage.setItem(STORAGE.reassigned, JSON.stringify(reassignments));
+    } catch (error) {
+      console.error("No se pudo borrar la reasignación local.", error);
+      pushError("localStorage", error.message || String(error));
+    }
+  }
+
   function normalizeDate(value) {
     const date = value instanceof Date ? value : parseDate(value);
     return date ? dateInputValue(date) : "";
@@ -71,7 +119,7 @@
       date: parseDate(date),
       apartment,
       person: PEOPLE.includes(row.person ?? row.persona ?? "") ? (row.person ?? row.persona ?? "") : "",
-      origin: row.origin ?? row.origen ?? "reserva",
+      origin: normalizeDbOrigin(row.origin ?? row.origen ?? "import"),
       originalDate: row.originalDate ?? row.fecha_original ?? null
     };
   }
@@ -81,7 +129,7 @@
       date: normalizeDate(row.date),
       apartment: row.apartment,
       person: row.person || "",
-      origin: row.origin || "reserva",
+      origin: normalizeDbOrigin(row.origin),
       originalDate: row.originalDate ? normalizeDate(row.originalDate) : null
     };
   }
@@ -102,6 +150,23 @@
 
   function normalizeDbOrigin(origin) {
     return ["import", "extra", "manual", "pospuesta"].includes(origin) ? origin : "import";
+  }
+
+  function toDbRows(rows) {
+    return rows
+      .map((row, index) => ({ row, index, date: parseDate(row.date ?? row.fecha_salida) }))
+      .filter(({ row, index, date }) => {
+        if (date) return true;
+        console.warn("Se descartó una fila sin fecha válida antes de sincronizar con Supabase.", { index, row });
+        return false;
+      })
+      .map(({ row, date }) => {
+        const payload = toDbRow({ ...row, date });
+        if (!payload.semana_key || !["import", "extra", "manual", "pospuesta"].includes(payload.origen)) {
+          throw new Error("El payload de Supabase contiene una semana_key u origen no válido.");
+        }
+        return payload;
+      });
   }
 
   function fromDbRow(row) {
@@ -403,6 +468,11 @@
       if (columns.dateIndex < 0 || columns.apartmentIndex < 0) {
         issues.push("No se encontraron columnas válidas de salida (DEPARTURE/check-out/salida) y apartamento (RENTAL u otra columna admitida).");
         const dataRows = Math.max(0, rows.length - columns.headerIndex - 1);
+        rows.slice(columns.headerIndex + 1).forEach((row, index) => {
+          if (row.some((cell) => String(cell || "").trim())) {
+            warnDiscardedImportRow(columns.headerIndex + index + 2, row, "No se detectaron columnas válidas de fecha y apartamento.");
+          }
+        });
         return { reservations, issues, read: dataRows, ignored: dataRows };
       }
       let consideredRows = 0;
@@ -410,18 +480,25 @@
         const row = rows[index];
         const apartment = String(row[columns.apartmentIndex] || "").trim();
         const rawDeparture = row[columns.dateIndex];
-        if (!apartment || rawDeparture === undefined || rawDeparture === null || String(rawDeparture).trim() === "") continue;
+        if (!apartment || rawDeparture === undefined || rawDeparture === null || String(rawDeparture).trim() === "") {
+          if (row.some((cell) => String(cell || "").trim())) {
+            warnDiscardedImportRow(index + 1, row, "Falta el apartamento o la fecha de salida.");
+          }
+          continue;
+        }
         consideredRows += 1;
         const date = parseDate(rawDeparture);
         if (isReservationCode(apartment)) {
           issues.push(`Fila ${index + 1}: se ignoró «${apartment}» porque parece un código de reserva, no un apartamento.`);
+          warnDiscardedImportRow(index + 1, row, "El valor del apartamento parece un código de reserva.");
           continue;
         }
         if (!date) {
           issues.push(`Fila ${index + 1}: no se reconoció la fecha de salida (${String(rawDeparture).trim()}).`);
+          warnDiscardedImportRow(index + 1, row, "La fecha de salida no es válida.");
           continue;
         }
-        addReservation(apartment, date, reservations, issues, index + 1);
+        addReservation(apartment, date, reservations, issues, index + 1, row);
       }
       return { reservations, issues, read: consideredRows, ignored: Math.max(0, consideredRows - reservations.length) };
     }
@@ -431,9 +508,13 @@
       const values = row.map((cell) => String(cell || "").trim()).filter(Boolean);
       const dateCell = row.find((cell) => parseDate(cell));
       const date = parseDate(dateCell);
-      if (!date) continue;
+      if (!date) {
+        if (values.length) warnDiscardedImportRow(index + 1, row, "No se encontró una fecha de salida válida.");
+        continue;
+      }
       const apartment = values.find((value) => !parseDate(value) && !/^(fecha|salida|check.?out|departure|apartamento|apartment)$/i.test(value));
-      if (apartment) addReservation(apartment, date, reservations, issues, index + 1);
+      if (apartment) addReservation(apartment, date, reservations, issues, index + 1, row);
+      else warnDiscardedImportRow(index + 1, row, "No se encontró el nombre del apartamento.");
     }
     if (!reservations.length && !issues.length) issues.push("No se encontraron filas. Comprueba que la tabla incluya la fecha de salida y el apartamento.");
     return { reservations, issues, read: rows.length, ignored: Math.max(0, rows.length - reservations.length) };
@@ -443,17 +524,24 @@
     return /^[A-Za-z0-9]{8,12}$/.test(String(value || "").trim());
   }
 
-  function addReservation(rawName, date, reservations, issues, lineNumber) {
+  function warnDiscardedImportRow(index, row, reason) {
+    console.warn("Fila descartada al importar.", { index, row, reason });
+  }
+
+  function addReservation(rawName, date, reservations, issues, lineNumber, row) {
     const rawValue = String(rawName || "").trim();
     if (isReservationCode(rawValue)) {
       issues.push(`Fila ${lineNumber}: se ignoró «${rawValue}» porque parece un código de reserva, no un apartamento.`);
+      warnDiscardedImportRow(lineNumber, row, "El valor del apartamento parece un código de reserva.");
       return;
     }
     const apartment = matchApartment(rawValue);
     if (apartment === "REVIEW_JC") {
       issues.push(`Fila ${lineNumber}: «${rawName}» necesita revisión. Indica Joaquín Costa 1 o Joaquín Costa ático.`);
+      warnDiscardedImportRow(lineNumber, row, "El nombre requiere revisión para identificar el apartamento.");
     } else if (!apartment) {
       issues.push(`Fila ${lineNumber}: no se reconoció el apartamento «${rawName}».`);
+      warnDiscardedImportRow(lineNumber, row, "No se reconoció el nombre del apartamento.");
     } else {
       reservations.push({ apartment, date });
     }
@@ -463,12 +551,13 @@
     const value = normalized(rawName);
     if (!value) return null;
     if (value.includes("casa jc")) return "Casa JC";
+    if (value.includes("casa joaquin costa")) return "Casa Joaquín Costa";
     if (/joaquin costa/.test(value)) {
       if (/\b(atico|at)\b/.test(value)) return "Joaquín Costa ático";
       if (/\b(1|uno)\b/.test(value)) return "Joaquín Costa 1";
       return "REVIEW_JC";
     }
-    const matches = config.apartments.filter((apartment) => apartment !== "Casa JC" && value.includes(normalized(apartment)));
+    const matches = config.apartments.filter((apartment) => !isSharedCleaningApartment(apartment) && value.includes(normalized(apartment)));
     if (matches.length) return matches.sort((a, b) => normalized(b).length - normalized(a).length)[0];
     const aliasMatches = [
       ["fernandez y gonzalez", "Fernández y González"],
@@ -497,19 +586,11 @@
     return null;
   }
 
-  function assignmentFor(apartment, date, counts, weekCounts, history) {
-    if (apartment !== "Casa JC") return config.assignments[apartment];
+  function assignmentFor(apartment, date, counts) {
+    if (!isSharedCleaningApartment(apartment)) return config.assignments[apartment];
     const saraToday = counts.Sara.get(dateKey(date)) || 0;
     const manuelaToday = counts.Manuela.get(dateKey(date)) || 0;
-    if (saraToday === 0 && manuelaToday >= 1) return "Sara";
-    if (manuelaToday === 0 && saraToday >= 1) return "Manuela";
-    if (saraToday !== manuelaToday) return saraToday < manuelaToday ? "Sara" : "Manuela";
-
-    const saraWeek = weekCounts.Sara || 0;
-    const manuelaWeek = weekCounts.Manuela || 0;
-    if (saraWeek !== manuelaWeek) return saraWeek < manuelaWeek ? "Sara" : "Manuela";
-    const previous = [...history].reverse().find((entry) => entry.person === "Sara" || entry.person === "Manuela");
-    return previous ? (previous.person === "Sara" ? "Manuela" : "Sara") : "Sara";
+    return saraToday > manuelaToday ? "Manuela" : "Sara";
   }
 
   function dateKey(date) {
@@ -524,55 +605,45 @@
     });
     const rowsByPerson = Object.fromEntries(PEOPLE.map((person) => [person, weekDates.map(() => [])]));
     const dailyCounts = { Sara: new Map(), Manuela: new Map() };
-    const weeklyCounts = { Sara: 0, Manuela: 0 };
     const weekRows = reservations
       .map(cleanRow)
       .filter((reservation) => reservation.date && reservation.date >= weekDates[0] && reservation.date <= weekDates[6])
       .sort((a, b) => a.date - b.date || config.apartments.indexOf(a.apartment) - config.apartments.indexOf(b.apartment));
-    const retainedHistory = state.lastAssignments.filter((entry) => entry.date < dateKey(weekDates[0]) || entry.date > dateKey(weekDates[6]));
-    const history = retainedHistory.filter((entry) => entry.date < dateKey(weekDates[0]));
-    const newHistory = [];
-
-    const fixedRows = weekRows.filter((reservation) => reservation.apartment !== "Casa JC");
+    const reassignments = readJson(STORAGE.reassigned, {});
+    const fixedRows = weekRows.filter((reservation) => !isSharedCleaningApartment(reservation.apartment));
     for (const reservation of fixedRows) {
-      const owner = reservation.person || config.assignments[reservation.apartment];
+      const reassigned = reassignments[rowKey(reservation)];
+      const owner = ["Manuela", "Marcela", "Sara"].includes(reassigned)
+        ? reassigned
+        : (reservation.person || config.assignments[reservation.apartment]);
       const dayIndex = Math.round((reservation.date - weekDates[0]) / 86400000);
       if (!owner || dayIndex < 0 || dayIndex > 6) continue;
       rowsByPerson[owner][dayIndex].push(reservation.apartment);
       if (owner === "Sara" || owner === "Manuela") {
         dailyCounts[owner].set(dateKey(reservation.date), (dailyCounts[owner].get(dateKey(reservation.date)) || 0) + 1);
-        weeklyCounts[owner] += 1;
       }
     }
 
     const overrides = readJson(STORAGE.overrides, {});
-    for (const reservation of weekRows.filter((item) => item.apartment === "Casa JC")) {
+    for (const reservation of weekRows.filter((item) => isSharedCleaningApartment(item.apartment))) {
       const key = dateKey(reservation.date);
-      const owner = reservation.person && ["Sara", "Manuela"].includes(reservation.person) && ["pospuesta", "manual", "extra"].includes(reservation.origin)
-        ? reservation.person
-        : (overrides[key] === "Sara" || overrides[key] === "Manuela"
-        ? overrides[key]
-        : assignmentFor(reservation.apartment, reservation.date, dailyCounts, weeklyCounts, history.concat(newHistory)));
+      const reassigned = reassignments[rowKey(reservation)];
+      const override = assignmentOverrideFor(overrides, reservation.apartment, reservation.date);
+      const explicitPerson = reservation.person &&
+        ["Sara", "Manuela"].includes(reservation.person) &&
+        ["pospuesta", "manual", "extra"].includes(reservation.origin);
+      const owner = ["Manuela", "Marcela", "Sara"].includes(reassigned)
+        ? reassigned
+        : (override === "Sara" || override === "Manuela"
+          ? override
+          : (explicitPerson ? reservation.person : assignmentFor(reservation.apartment, reservation.date, dailyCounts)));
       const dayIndex = Math.round((reservation.date - weekDates[0]) / 86400000);
       if (!owner || dayIndex < 0 || dayIndex > 6) continue;
       rowsByPerson[owner][dayIndex].push(reservation.apartment);
       if (owner === "Sara" || owner === "Manuela") {
         dailyCounts[owner].set(key, (dailyCounts[owner].get(key) || 0) + 1);
-        weeklyCounts[owner] += 1;
-      }
-      if (reservation.apartment === "Casa JC") {
-        newHistory.push({ apartment: "Casa JC", person: owner, date: key });
       }
       reservation.person = owner;
-    }
-    state.lastAssignments = retainedHistory.concat(newHistory)
-      .sort((a, b) => a.date.localeCompare(b.date))
-      .slice(-100);
-    try {
-      localStorage.setItem(STORAGE.assignments, JSON.stringify(state.lastAssignments));
-    } catch (error) {
-      console.warn("No se pudo guardar el histórico de Casa JC.", error);
-      state.debug.push("No se pudo guardar el histórico de Casa JC en este dispositivo.");
     }
 
     for (let index = 0; index < 7; index += 1) {
@@ -618,6 +689,9 @@
       const preview = document.createElement("pre");
       preview.className = "message-preview";
       preview.textContent = message;
+      const assignmentControls = person === "Lavandería"
+        ? null
+        : renderReassignmentControls(person, schedule);
       const actions = document.createElement("div");
       actions.className = "card-actions";
       const phone = getPhone(person);
@@ -640,7 +714,9 @@
       copy.textContent = "Copiar";
       copy.addEventListener("click", () => copyMessage(message, copy));
       actions.append(send, copy);
-      card.append(heading, preview, actions);
+      card.append(heading, preview);
+      if (assignmentControls) card.append(assignmentControls);
+      card.append(actions);
       cards.append(card);
     });
 
@@ -648,25 +724,133 @@
     refreshDiagnostics();
   }
 
+  function renderReassignmentControls(person, schedule) {
+    const container = document.createElement("div");
+    container.className = "reassignment-controls";
+    schedule.rowsByPerson[person].forEach((apartments, dayIndex) => {
+      apartments.forEach((apartment) => {
+        const row = schedule.weekRows.find((candidate) =>
+          dateKey(candidate.date) === dateKey(schedule.weekDates[dayIndex]) &&
+          candidate.apartment === apartment
+        );
+        if (!row) return;
+        const key = rowKey(row);
+        const currentOverride = reassignmentFor(row);
+        const control = document.createElement("div");
+        control.className = "reassignment-control";
+        const label = document.createElement("span");
+        label.textContent = `${formatWeekdayDate(row.date)} · ${apartment}`;
+        const actions = document.createElement("div");
+        actions.className = "reassignment-actions";
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "reassign-button";
+        button.textContent = "Intercambiar";
+        button.disabled = state.loading;
+        button.setAttribute("aria-expanded", "false");
+        const select = document.createElement("select");
+        select.className = "reassign-select";
+        select.setAttribute("aria-label", `Reasignar ${apartment} del ${formatWeekdayDate(row.date)}`);
+        select.hidden = true;
+        if (currentOverride) {
+          const automatic = document.createElement("option");
+          automatic.value = "automatic";
+          automatic.textContent = "Automático";
+          select.append(automatic);
+        }
+        ["Manuela", "Marcela", "Sara"].filter((candidate) => candidate !== person).forEach((candidate) => {
+          const option = document.createElement("option");
+          option.value = candidate;
+          option.textContent = candidate;
+          select.append(option);
+        });
+        button.addEventListener("click", () => {
+          select.hidden = !select.hidden;
+          button.setAttribute("aria-expanded", String(!select.hidden));
+          if (!select.hidden) select.focus();
+        });
+        select.addEventListener("change", () => applyReassignment(row, select.value));
+        actions.append(button, select);
+        control.append(label, actions);
+        container.append(control);
+      });
+    });
+    container.hidden = container.childElementCount === 0;
+    return container;
+  }
+
+  async function applyReassignment(row, selectedPerson) {
+    const key = rowKey(row);
+    const reassignments = readJson(STORAGE.reassigned, {});
+    if (selectedPerson === "automatic") delete reassignments[key];
+    else if (["Manuela", "Marcela", "Sara"].includes(selectedPerson)) reassignments[key] = selectedPerson;
+    else return;
+    try {
+      localStorage.setItem(STORAGE.reassigned, JSON.stringify(reassignments));
+    } catch (error) {
+      console.error("No se pudo guardar la reasignación local.", error);
+      pushError("localStorage", error.message || String(error));
+      $("#save-status").textContent = `No se pudo guardar la reasignación local: ${error.message || String(error)}`;
+      $("#save-status").classList.add("is-error");
+      return;
+    }
+
+    persistLocalRecords();
+    renderCards();
+    refreshPostponeOptions();
+    renderRegister();
+    await syncReassignedRowsForDate(row.date);
+  }
+
+  async function syncReassignedRowsForDate(date) {
+    const key = dateKey(date);
+    const rows = state.importedRows.filter((row) => row.date && dateKey(row.date) === key);
+    if (!hasSupabaseConfig()) {
+      $("#save-status").textContent = "Reasignación guardada en este dispositivo; Supabase no está configurado.";
+      $("#save-status").classList.remove("is-error");
+      return;
+    }
+    if (!rows.length) return;
+    try {
+      const newRowsCount = rows.filter((row) => !state.baseline.has(rowKey(row))).length;
+      await upsertSupabaseRows(rows);
+      rows.forEach((row) => state.baseline.set(rowKey(row), serializeRow(row)));
+      state.source = "Supabase";
+      state.serverCount = (state.serverCount || 0) + newRowsCount;
+      persistLocalRecords();
+      $("#save-status").textContent = "Reasignación sincronizada con Supabase.";
+      $("#save-status").classList.remove("is-error");
+      refreshDiagnostics();
+    } catch (error) {
+      console.error("No se pudo sincronizar la reasignación con Supabase.", error);
+      pushError("Supabase", error.message || String(error));
+      state.source = "localStorage (pendiente de sincronizar)";
+      persistLocalRecords();
+      $("#save-status").textContent = `Reasignación guardada localmente; Supabase no pudo actualizarse. ${error.message || ""}`;
+      $("#save-status").classList.add("is-error");
+    }
+  }
+
   function renderManualControls(weekRows) {
     const container = $("#manual-controls");
-    const shared = weekRows.filter((row) => row.apartment === "Casa JC");
+    const shared = weekRows.filter((row) => isSharedCleaningApartment(row.apartment));
     container.replaceChildren();
     container.hidden = shared.length === 0;
     if (!shared.length) return;
     const overrides = readJson(STORAGE.overrides, {});
     shared.forEach((reservation) => {
-      const key = dateKey(reservation.date);
+      const key = rowKey(reservation);
+      const overrideKey = assignmentOverrideKey(reservation.apartment, reservation.date);
       const control = document.createElement("label");
       control.className = "manual-control";
       const text = document.createElement("span");
       const title = document.createElement("strong");
-      title.textContent = "Casa JC";
+      title.textContent = reservation.apartment;
       const dateLabel = document.createElement("span");
       dateLabel.textContent = formatWeekdayDate(reservation.date);
       text.append(title, dateLabel);
       const select = document.createElement("select");
-      select.setAttribute("aria-label", `Asignar Casa JC del ${dateLabel.textContent}`);
+      select.setAttribute("aria-label", `Asignar ${reservation.apartment} del ${dateLabel.textContent}`);
       select.disabled = state.loading;
       [["", "Automático"], ["Sara", "Sara"], ["Manuela", "Manuela"]].forEach(([value, label]) => {
         const option = document.createElement("option");
@@ -674,22 +858,22 @@
         option.textContent = label;
         select.append(option);
       });
-      select.value = overrides[key] || (["manual", "pospuesta"].includes(reservation.origin) ? reservation.person : "") || "";
+      select.value = assignmentOverrideFor(overrides, reservation.apartment, reservation.date) ||
+        (["manual", "pospuesta"].includes(reservation.origin) ? reservation.person : "") || "";
       select.addEventListener("change", () => {
         const latest = readJson(STORAGE.overrides, {});
-        if (select.value) latest[key] = select.value;
-        else delete latest[key];
+        if (select.value) latest[overrideKey] = select.value;
+        else delete latest[overrideKey];
         const source = state.importedRows.find((row) => rowKey(row) === key);
         if (source && ["manual", "pospuesta"].includes(source.origin)) source.person = select.value;
         try {
           localStorage.setItem(STORAGE.overrides, JSON.stringify(latest));
-          state.lastAssignments = readJson(STORAGE.assignments, []);
           persistLocalRecords();
           renderCards();
           refreshPostponeOptions();
           renderRegister();
         } catch (error) {
-          console.error("No se pudo guardar el cambio manual de Casa JC.", error);
+          console.error("No se pudo guardar el cambio manual de asignación.", error);
           setStatus("No se pudo guardar el cambio manual en este dispositivo.", true);
         }
       });
@@ -795,9 +979,10 @@
 
   async function loadRecords() {
     const cachedRows = readJson(STORAGE.records, []).map(cleanRow).filter((row) => row.date && row.apartment);
-    const cachedBaseline = rowsMap(readJson(STORAGE.baseline, []));
+    const cachedBaseline = rowsMap(readJson(STORAGE.baseline, []).map(cleanRow).filter((row) => row.date && row.apartment));
     state.baseline = cachedBaseline;
     state.importedRows = cachedRows;
+    persistLocalRecords();
     if (!hasSupabaseConfig()) {
       state.source = "localStorage";
       state.serverCount = null;
@@ -842,11 +1027,13 @@
 
   async function upsertSupabaseRows(rows) {
     if (!rows.length) return [];
+    const payload = toDbRows(rows);
+    if (!payload.length) return [];
     const query = "?on_conflict=fecha_salida,apartamento_norm";
     return supabaseRequest(query, {
       method: "POST",
       headers: { Prefer: "resolution=merge-duplicates,return=representation" },
-      body: JSON.stringify(rows.map(toDbRow))
+      body: JSON.stringify(payload)
     });
   }
 
@@ -945,7 +1132,7 @@
         merged.set(key, cleanRow({
           ...row,
           person: existing?.person || row.person || "",
-          origin: existing?.origin === "extra" ? "extra" : "reserva",
+          origin: existing?.origin === "extra" ? "extra" : "import",
           originalDate: existing?.originalDate || null
         }));
       });
@@ -1098,9 +1285,11 @@
   }
 
   function assignedPersonForRow(row) {
+    const reassigned = reassignmentFor(row);
+    if (reassigned) return reassigned;
     if (row.person && (row.origin === "pospuesta" || row.origin === "manual")) return row.person;
-    if (row.apartment !== "Casa JC") return config.assignments[row.apartment] || row.person || "Sin asignar";
-    const override = readJson(STORAGE.overrides, {})[normalizeDate(row.date)];
+    if (!isSharedCleaningApartment(row.apartment)) return config.assignments[row.apartment] || row.person || "Sin asignar";
+    const override = assignmentOverrideFor(readJson(STORAGE.overrides, {}), row.apartment, row.date);
     if (override) return override;
     const schedule = scheduleRowsWithoutRefresh(state.importedRows);
     const dayIndex = Math.round((row.date - state.weekStart) / 86400000);
@@ -1139,13 +1328,13 @@
       $("#extra-status").classList.add("is-error");
       return;
     }
-    if (apartment === "Casa JC" && $("#extra-jc-person").value) {
+    if (isSharedCleaningApartment(apartment) && $("#extra-jc-person").value) {
       const overrides = readJson(STORAGE.overrides, {});
-      overrides[normalizeDate(date)] = $("#extra-jc-person").value;
+      overrides[assignmentOverrideKey(apartment, date)] = $("#extra-jc-person").value;
       try {
         localStorage.setItem(STORAGE.overrides, JSON.stringify(overrides));
       } catch (error) {
-        console.error("No se pudo guardar la asignación manual de Casa JC.", error);
+        console.error("No se pudo guardar la asignación manual del alojamiento.", error);
         pushError("localStorage", error.message || String(error));
       }
     }
@@ -1160,10 +1349,12 @@
 
   async function updateSupabaseRow(oldRow, newRow) {
     const query = `?fecha_salida=eq.${encodeURIComponent(normalizeDate(oldRow.date))}&apartamento_norm=eq.${encodeURIComponent(normalized(oldRow.apartment).replace(/\s+/g, " "))}`;
+    const payload = toDbRows([newRow]);
+    if (!payload.length) throw new Error("No se puede actualizar una limpieza sin fecha de salida válida.");
     const rows = await supabaseRequest(query, {
       method: "PATCH",
       headers: { Prefer: "return=representation" },
-      body: JSON.stringify(toDbRow(newRow))
+      body: JSON.stringify(payload[0])
     });
     if (!rows.length) throw new Error("Supabase no encontró el registro que se iba a posponer.");
   }
@@ -1197,6 +1388,7 @@
       status.classList.add("is-error");
       return;
     }
+    moveReassignment(oldRow, newRow);
     const wasSaved = state.baseline.has(oldKey);
     state.importedRows = state.importedRows.filter((row) => rowKey(row) !== oldKey);
     state.importedRows.push(newRow);
@@ -1214,12 +1406,14 @@
         state.source = "localStorage (pendiente de sincronizar)";
       }
     }
-    if (oldRow.apartment === "Casa JC") {
+    if (isSharedCleaningApartment(oldRow.apartment)) {
       const overrides = readJson(STORAGE.overrides, {});
-      delete overrides[normalizeDate(oldRow.date)];
-      if ($("#postpone-person").value) overrides[normalizeDate(nextDate)] = $("#postpone-person").value;
+      delete overrides[assignmentOverrideKey(oldRow.apartment, oldRow.date)];
+      if ($("#postpone-person").value) {
+        overrides[assignmentOverrideKey(oldRow.apartment, nextDate)] = $("#postpone-person").value;
+      }
       try { localStorage.setItem(STORAGE.overrides, JSON.stringify(overrides)); }
-      catch (error) { console.warn("No se pudo actualizar el reparto de Casa JC.", error); }
+      catch (error) { console.warn("No se pudo actualizar el reparto del alojamiento.", error); }
     }
     persistLocalRecords();
     renderCards();
@@ -1332,7 +1526,7 @@
 
   function populateRecordPeople(apartment, selected = "") {
     const select = $("#record-person");
-    const people = apartment === "Casa JC" ? ["Sara", "Manuela"] : ["Sara", "Manuela", "Marcela"];
+    const people = isSharedCleaningApartment(apartment) ? ["Sara", "Manuela"] : ["Sara", "Manuela", "Marcela"];
     select.replaceChildren();
     people.forEach((person) => {
       const option = document.createElement("option");
@@ -1348,7 +1542,7 @@
     const apartment = row ? cleanRow(row).apartment : "";
     const select = $("#postpone-person");
     const previous = select.value;
-    const people = apartment === "Casa JC" ? ["Sara", "Manuela"] : ["Sara", "Manuela", "Marcela"];
+    const people = isSharedCleaningApartment(apartment) ? ["Sara", "Manuela"] : ["Sara", "Manuela", "Marcela"];
     select.replaceChildren();
     const keep = document.createElement("option");
     keep.value = "";
@@ -1390,6 +1584,7 @@
       status.classList.add("is-error");
       return;
     }
+    if (previous) moveReassignment(previous, updated);
     state.importedRows = state.importedRows.filter((row) => rowKey(row) !== state.editingKey);
     state.importedRows.push(updated);
     persistLocalRecords();
@@ -1400,6 +1595,7 @@
   function deleteRecord(row) {
     if (!window.confirm(`¿Borrar la limpieza de ${row.apartment} del ${formatDateEuropean(row.date)}?`)) return;
     const key = rowKey(row);
+    removeReassignment(row);
     state.importedRows = state.importedRows.filter((item) => rowKey(item) !== key);
     persistLocalRecords();
     refreshAllViews();
@@ -1491,7 +1687,6 @@
     Object.values(STORAGE).forEach((key) => localStorage.removeItem(key));
     state.importedRows = [];
     state.baseline = new Map();
-    state.lastAssignments = [];
     state.errors = [];
     state.source = "localStorage";
     state.serverCount = null;
@@ -1598,7 +1793,7 @@
     }
   });
   $("#extra-apartment").addEventListener("change", () => {
-    $("#extra-jc-wrap").hidden = $("#extra-apartment").value !== "Casa JC";
+    $("#extra-jc-wrap").hidden = !isSharedCleaningApartment($("#extra-apartment").value);
   });
   $("#add-extra-button").addEventListener("click", addExtraCleaning);
   $("#save-changes-button").addEventListener("click", saveChangesToRegister);
