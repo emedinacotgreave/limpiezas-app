@@ -207,12 +207,15 @@ textarea:focus, input:focus { outline: 3px solid rgba(30, 107, 76, .13); border-
 .person-dot { width: 11px; height: 11px; flex: 0 0 11px; border-radius: 50%; background: var(--dot-color, var(--green)); }
 .person-title h3 { overflow: hidden; margin: 0; font-size: 16px; text-overflow: ellipsis; white-space: nowrap; }
 .job-count { flex: 0 0 auto; padding: 5px 8px; border-radius: 999px; background: var(--green-pale); color: var(--green); font-size: 11px; font-weight: 750; }
-.message-preview { min-height: 210px; max-height: 340px; overflow: auto; margin: 0; padding: 15px 18px; color: #334139; font-family: inherit; font-size: 13px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
-.reassignment-controls { display: grid; gap: 7px; padding: 0 15px 13px; }
-.reassignment-control { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: #f9fbf9; }
-.reassignment-control > span { min-width: 0; color: var(--muted); font-size: 11px; }
-.reassignment-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 6px; }
-.reassign-button { min-height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--green); font-size: 11px; font-weight: 750; }
+.card-schedule { max-height: 340px; overflow: auto; padding: 7px 18px 12px; }
+.card-day { padding: 9px 0; border-bottom: 1px solid var(--line); }
+.card-day:last-child { border-bottom: 0; }
+.card-day-heading { margin: 0 0 4px; color: var(--green-dark); font-size: 12px; }
+.card-apartments { margin: 0; padding: 0; list-style: none; }
+.card-apartment { display: flex; min-width: 0; align-items: center; gap: 7px; padding: 3px 0; color: #334139; font-size: 13px; }
+.card-apartment-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.card-day-empty { padding: 3px 0; color: var(--muted); font-size: 12px; }
+.reassign-button { width: 34px; min-height: 34px; flex: 0 0 34px; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: #fff; color: var(--green); font-size: 18px; font-weight: 750; }
 .reassign-select { min-height: 34px; max-width: 125px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); font-size: 11px; }
 .card-actions { display: grid; grid-template-columns: 1fr auto; gap: 9px; padding: 0 15px 15px; }
 .send-button { min-width: 0; font-size: 13px; }
@@ -422,11 +425,8 @@ textarea:focus, input:focus { outline: 3px solid rgba(30, 107, 76, .13); border-
   .save-row .primary-button { width: 100%; }
   .cards-grid { grid-template-columns: 1fr; gap: 12px; }
   .manual-controls { grid-template-columns: 1fr; }
-  .message-preview { min-height: 0; max-height: 310px; }
-  .reassignment-controls { padding-right: 12px; padding-left: 12px; }
-  .reassignment-control { align-items: flex-start; flex-direction: column; }
-  .reassignment-actions { width: 100%; }
-  .reassign-select { flex: 1 1 auto; max-width: none; }
+  .card-schedule { max-height: 310px; padding-right: 12px; padding-left: 12px; }
+  .reassign-select { max-width: 110px; }
   .card-actions { grid-template-columns: minmax(0, 1fr) 108px; padding: 0 12px 12px; }
   .send-button, .copy-button { min-height: 50px; padding: 0 10px; }
   .assignment-summary { grid-template-columns: 1fr; }

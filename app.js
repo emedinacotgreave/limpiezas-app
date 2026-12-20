@@ -205,11 +205,10 @@
   }
 
   function formatWeekdayDate(date) {
-    const parts = new Intl.DateTimeFormat("es-ES", { weekday: "long", day: "numeric", month: "short" }).formatToParts(date);
+    const parts = new Intl.DateTimeFormat("es-ES", { weekday: "long" }).formatToParts(date);
     const getPart = (type) => parts.find((part) => part.type === type)?.value || "";
     const weekday = getPart("weekday");
-    const month = getPart("month").replace(/\.$/, "");
-    return `${weekday.charAt(0).toLocaleUpperCase("es-ES")}${weekday.slice(1)} ${getPart("day")} ${month}`;
+    return `${date.getDate()} ${weekday.charAt(0).toLocaleUpperCase("es-ES")}${weekday.slice(1)}`;
   }
 
   function formatTimestampEuropean(value) {
@@ -686,12 +685,10 @@
       countPill.textContent = `${count} ${count === 1 ? "limpieza" : "limpiezas"}`;
       heading.append(titleWrap, countPill);
 
-      const preview = document.createElement("pre");
-      preview.className = "message-preview";
-      preview.textContent = message;
-      const assignmentControls = person === "Lavandería"
-        ? null
-        : renderReassignmentControls(person, schedule);
+      const plainText = document.createElement("pre");
+      plainText.hidden = true;
+      plainText.textContent = message;
+      const scheduleView = renderCardSchedule(person, schedule);
       const actions = document.createElement("div");
       actions.className = "card-actions";
       const phone = getPhone(person);
@@ -699,7 +696,7 @@
       send.className = "send-button";
       send.textContent = `Enviar a ${person}`;
       if (phone) {
-        send.href = `https://wa.me/${encodeURIComponent(phone)}?text=${encodeURIComponent(message)}`;
+        send.href = `https://wa.me/${encodeURIComponent(phone)}?text=${encodeURIComponent(plainText.textContent)}`;
         send.target = "_blank";
         send.rel = "noopener noreferrer";
       } else {
@@ -712,10 +709,9 @@
       copy.className = "copy-button";
       copy.type = "button";
       copy.textContent = "Copiar";
-      copy.addEventListener("click", () => copyMessage(message, copy));
+      copy.addEventListener("click", () => copyMessage(plainText.textContent, copy));
       actions.append(send, copy);
-      card.append(heading, preview);
-      if (assignmentControls) card.append(assignmentControls);
+      card.append(heading, scheduleView, plainText);
       card.append(actions);
       cards.append(card);
     });
@@ -724,58 +720,73 @@
     refreshDiagnostics();
   }
 
-  function renderReassignmentControls(person, schedule) {
+  function renderCardSchedule(person, schedule) {
     const container = document.createElement("div");
-    container.className = "reassignment-controls";
-    schedule.rowsByPerson[person].forEach((apartments, dayIndex) => {
+    container.className = "card-schedule";
+    schedule.weekDates.forEach((date, dayIndex) => {
+      const day = document.createElement("section");
+      day.className = "card-day";
+      const heading = document.createElement("h4");
+      heading.className = "card-day-heading";
+      heading.textContent = formatWeekdayDate(date);
+      const list = document.createElement("ul");
+      list.className = "card-apartments";
+      const apartments = schedule.rowsByPerson[person][dayIndex];
+      if (!apartments.length) {
+        const empty = document.createElement("li");
+        empty.className = "card-day-empty";
+        empty.textContent = "Sin limpiezas";
+        list.append(empty);
+      }
       apartments.forEach((apartment) => {
         const row = schedule.weekRows.find((candidate) =>
-          dateKey(candidate.date) === dateKey(schedule.weekDates[dayIndex]) &&
+          dateKey(candidate.date) === dateKey(date) &&
           candidate.apartment === apartment
         );
-        if (!row) return;
-        const key = rowKey(row);
-        const currentOverride = reassignmentFor(row);
-        const control = document.createElement("div");
-        control.className = "reassignment-control";
-        const label = document.createElement("span");
-        label.textContent = `${formatWeekdayDate(row.date)} · ${apartment}`;
-        const actions = document.createElement("div");
-        actions.className = "reassignment-actions";
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = "reassign-button";
-        button.textContent = "Intercambiar";
-        button.disabled = state.loading;
-        button.setAttribute("aria-expanded", "false");
-        const select = document.createElement("select");
-        select.className = "reassign-select";
-        select.setAttribute("aria-label", `Reasignar ${apartment} del ${formatWeekdayDate(row.date)}`);
-        select.hidden = true;
-        if (currentOverride) {
-          const automatic = document.createElement("option");
-          automatic.value = "automatic";
-          automatic.textContent = "Automático";
-          select.append(automatic);
+        const item = document.createElement("li");
+        item.className = "card-apartment";
+        const name = document.createElement("span");
+        name.className = "card-apartment-name";
+        name.textContent = apartment === "Santa Cruz ático" ? "Santa Cruz Ático" : apartment;
+        item.append(name);
+        if (person !== "Lavandería" && row) {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = "reassign-button";
+          button.textContent = "⇄";
+          button.title = `Intercambiar ${apartment}`;
+          button.setAttribute("aria-label", `Intercambiar ${apartment} del ${formatWeekdayDate(row.date)}`);
+          button.disabled = state.loading;
+          button.setAttribute("aria-expanded", "false");
+          const select = document.createElement("select");
+          select.className = "reassign-select";
+          select.setAttribute("aria-label", `Reasignar ${apartment} del ${formatWeekdayDate(row.date)}`);
+          select.hidden = true;
+          if (reassignmentFor(row)) {
+            const automatic = document.createElement("option");
+            automatic.value = "automatic";
+            automatic.textContent = "Automático";
+            select.append(automatic);
+          }
+          ["Manuela", "Marcela", "Sara"].filter((candidate) => candidate !== person).forEach((candidate) => {
+            const option = document.createElement("option");
+            option.value = candidate;
+            option.textContent = candidate;
+            select.append(option);
+          });
+          button.addEventListener("click", () => {
+            select.hidden = !select.hidden;
+            button.setAttribute("aria-expanded", String(!select.hidden));
+            if (!select.hidden) select.focus();
+          });
+          select.addEventListener("change", () => applyReassignment(row, select.value));
+          item.append(button, select);
         }
-        ["Manuela", "Marcela", "Sara"].filter((candidate) => candidate !== person).forEach((candidate) => {
-          const option = document.createElement("option");
-          option.value = candidate;
-          option.textContent = candidate;
-          select.append(option);
-        });
-        button.addEventListener("click", () => {
-          select.hidden = !select.hidden;
-          button.setAttribute("aria-expanded", String(!select.hidden));
-          if (!select.hidden) select.focus();
-        });
-        select.addEventListener("change", () => applyReassignment(row, select.value));
-        actions.append(button, select);
-        control.append(label, actions);
-        container.append(control);
+        list.append(item);
       });
+      day.append(heading, list);
+      container.append(day);
     });
-    container.hidden = container.childElementCount === 0;
     return container;
   }
 
