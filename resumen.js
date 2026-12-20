@@ -46,10 +46,10 @@
   }
 
   function formatWeekdayDate(date) {
-    const parts = new Intl.DateTimeFormat("es-ES", { weekday: "long", day: "numeric", month: "short" }).formatToParts(date);
+    const parts = new Intl.DateTimeFormat("es-ES", { weekday: "long", day: "numeric" }).formatToParts(date);
     const getPart = (type) => parts.find((part) => part.type === type)?.value || "";
     const weekday = getPart("weekday");
-    return `${weekday.charAt(0).toLocaleUpperCase("es-ES")}${weekday.slice(1)} ${getPart("day")} ${getPart("month").replace(/\.$/, "")}`;
+    return `${getPart("day")} ${weekday.charAt(0).toLocaleUpperCase("es-ES")}${weekday.slice(1)}`;
   }
 
   function updateDateDisplays() {
@@ -116,6 +116,7 @@
 
   function personFor(row) {
     if (PEOPLE.includes(row.person)) return row.person;
+    if (row.person === "Sin asignar") return row.person;
     if (row.apartment === "Casa JC" || row.apartment === "Casa Joaquín Costa") {
       try {
         const overrides = JSON.parse(localStorage.getItem("limpiezas.casa-jc-overrides.v1") || "{}");
@@ -138,7 +139,7 @@
     return {
       date,
       apartment,
-      person: PEOPLE.includes(person) ? person : "",
+      person: (PEOPLE.includes(person) || person === "Sin asignar") ? person : "",
       origin: String(raw.origen ?? raw.origin ?? "reserva"),
       originalDate: normalizeDate(raw.fecha_original ?? raw.originalDate),
       laundry: raw.es_lavanderia === true || String(raw.es_lavanderia).toLowerCase() === "true" || raw.laundry === true
@@ -262,12 +263,13 @@
 
   function renderWeeklyMetrics(rows) {
     $("#weekly-total-count").textContent = String(rows.length);
-    $("#weekly-laundry-count").textContent = String(rows.filter((row) => row.laundry).length);
+    PEOPLE.forEach((person) => {
+      $(`#weekly-${person.toLowerCase()}-count`).textContent = String(rows.filter((row) => personFor(row) === person).length);
+    });
   }
 
   function renderQueryMetrics(rows) {
     $("#total-count").textContent = String(rows.length);
-    $("#laundry-count").textContent = String(rows.filter((row) => row.laundry).length);
     PEOPLE.forEach((person) => {
       $(`#${person.toLowerCase()}-count`).textContent = String(rows.filter((row) => personFor(row) === person).length);
     });
@@ -300,13 +302,11 @@
       const heading = document.createElement("div");
       heading.className = "day-group-heading";
       const title = document.createElement("h3");
-      title.textContent = DAYS[(date.getDay() + 6) % 7];
-      const dateLabel = document.createElement("span");
-      dateLabel.textContent = formatWeekdayDate(date);
+      title.textContent = formatWeekdayDate(date);
       const count = document.createElement("span");
       count.className = "day-count";
       count.textContent = String(dayRows.length);
-      heading.append(title, dateLabel, count);
+      heading.append(title, count);
       section.append(heading);
 
       if (!dayRows.length) {
@@ -323,13 +323,11 @@
           const details = document.createElement("div");
           details.className = "cleaning-main";
           const apartment = document.createElement("strong");
+          apartment.className = "apt-name";
           apartment.textContent = row.apartment;
-          const person = document.createElement("span");
-          person.textContent = personFor(row);
-          details.append(apartment, person);
+          details.append(apartment);
           const badges = document.createElement("div");
           badges.className = "cleaning-badges";
-          if (row.laundry) badges.append(makeBadge("Lavandería", "laundry-badge"));
           if (row.origin === "extra") badges.append(makeBadge("Extra", "extra-badge"));
           if (row.origin === "pospuesta") {
             badges.append(makeBadge("Pospuesta", "postponed-badge"));
@@ -444,40 +442,15 @@
     }
   }
 
-  function exportFilteredCsv() {
-    if (!fetchRangeIsValid(queryRange())) {
-      renderQuery();
-      return;
-    }
-    const rows = queryRows();
-    const quote = (value) => `"${String(value ?? "").replace(/"/g, '""')}"`;
-    const csvRows = exportRowsData(rows);
-    const csv = `\uFEFF${csvRows.map((row) => row.map(quote).join(";")).join("\r\n")}`;
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    const range = queryRange();
-    const filenameRange = { from: range.from || "inicio", to: range.to || "fin" };
-    link.download = `resumen-limpiezas-${filenameRange.from}-${filenameRange.to}.csv`;
-    document.body.append(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
-  }
-
   function exportRowsData(rows) {
-    const data = [["Fecha", "Día", "Apartamento", "Persona asignada", "Lavandería", "Origen", "Fecha original"]];
+    const data = [["Fecha", "Día", "Apartamento", "Limpiadora"]];
     rows.forEach((row) => {
       const date = new Date(`${row.date}T12:00:00`);
       data.push([
         formatDateEuropean(row.date),
         DAYS[(date.getDay() + 6) % 7],
         row.apartment,
-        personFor(row),
-        row.laundry ? "Sí" : "No",
-        row.origin,
-        row.originalDate ? formatDateEuropean(row.originalDate) : ""
+        personFor(row)
       ]);
     });
     return data;
@@ -489,7 +462,7 @@
       return;
     }
     if (!window.XLSX) {
-      setConnectionStatus("No se pudo cargar SheetJS. Exporta como CSV o inténtalo de nuevo más tarde.", true);
+      setConnectionStatus("No se pudo cargar SheetJS. Inténtalo de nuevo más tarde.", true);
       return;
     }
     try {
@@ -549,7 +522,6 @@
     refreshData();
   });
   $("#refresh-summary").addEventListener("click", refreshData);
-  $("#export-summary-csv").addEventListener("click", exportFilteredCsv);
   $("#export-summary-xlsx").addEventListener("click", exportFilteredXlsx);
   $("#person-filter").addEventListener("change", renderQuery);
   $("#apartment-filter").addEventListener("change", renderQuery);

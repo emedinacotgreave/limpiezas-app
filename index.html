@@ -3,10 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f5f7f4">
+  <meta name="theme-color" content="#1d4ed8">
   <meta name="description" content="Organiza las limpiezas semanales de los apartamentos turísticos.">
   <title>Limpiezas · Semana</title>
   <link rel="stylesheet" href="styles.css">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-gestion-192.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon-gestion.png">
+  <link rel="manifest" href="./manifest-gestion.webmanifest">
   <script src="config.js" defer></script>
   <script id="sheetjs-cdn" src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" defer></script>
   <script src="app.js" defer></script>
@@ -15,7 +18,7 @@
   <main class="app-shell">
     <header class="topbar">
       <a class="brand" href="#" aria-label="Limpiezas, inicio">
-        <span class="brand-mark" aria-hidden="true">L</span>
+        <img class="brand-mark" src="./icons/icon-gestion-192.png" alt="">
         <span><strong>Limpiezas</strong><small>Sevilla · apartamentos</small></span>
       </a>
       <button class="icon-button" id="settings-shortcut" type="button" aria-label="Abrir ajustes">⚙</button>
@@ -25,7 +28,6 @@
       <button class="tab is-active" type="button" data-tab="week" aria-selected="true">Semana</button>
       <button class="tab" type="button" data-tab="postpone" aria-selected="false">Posponer</button>
       <button class="tab" type="button" data-tab="register" aria-selected="false">Registro</button>
-      <button class="tab" type="button" data-tab="settings" aria-selected="false">Ajustes</button>
     </nav>
 
     <section class="view is-active" id="week-view" aria-labelledby="week-title">
@@ -122,6 +124,7 @@
           <label>Limpiadora
             <select id="postpone-person">
               <option value="">Mantener asignación</option>
+              <option value="none">Ninguna (sin asignar)</option>
               <option value="Sara">Sara</option>
               <option value="Manuela">Manuela</option>
               <option value="Marcela">Marcela</option>

@@ -3,6 +3,7 @@
 
   const config = window.APP_CONFIG;
   const PEOPLE = ["Lavandería", "Manuela", "Marcela", "Sara"];
+  const UNASSIGNED_PERSON = "Sin asignar";
   const WEEKDAYS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
   const SHEETJS_CDN_URL = "https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js";
   const BUILD_INFO = { version: "2026.12.20-import-diagnostics", date: "2026-12-20" };
@@ -115,11 +116,13 @@
   function cleanRow(row) {
     const date = normalizeDate(row.date ?? row.fecha_salida);
     const apartment = String(row.apartment ?? row.apartamento ?? "").trim();
+    const origin = normalizeDbOrigin(row.origin ?? row.origen ?? "import");
+    const person = row.person ?? row.persona ?? "";
     return {
       date: parseDate(date),
       apartment,
-      person: PEOPLE.includes(row.person ?? row.persona ?? "") ? (row.person ?? row.persona ?? "") : "",
-      origin: normalizeDbOrigin(row.origin ?? row.origen ?? "import"),
+      person: PEOPLE.includes(person) || (origin === "pospuesta" && person === UNASSIGNED_PERSON) ? person : "",
+      origin,
       originalDate: row.originalDate ?? row.fecha_original ?? null
     };
   }
@@ -609,7 +612,10 @@
       .filter((reservation) => reservation.date && reservation.date >= weekDates[0] && reservation.date <= weekDates[6])
       .sort((a, b) => a.date - b.date || config.apartments.indexOf(a.apartment) - config.apartments.indexOf(b.apartment));
     const reassignments = readJson(STORAGE.reassigned, {});
-    const fixedRows = weekRows.filter((reservation) => !isSharedCleaningApartment(reservation.apartment));
+    const fixedRows = weekRows.filter((reservation) =>
+      !isSharedCleaningApartment(reservation.apartment) &&
+      !(reservation.origin === "pospuesta" && reservation.person === UNASSIGNED_PERSON)
+    );
     for (const reservation of fixedRows) {
       const reassigned = reassignments[rowKey(reservation)];
       const owner = ["Manuela", "Marcela", "Sara"].includes(reassigned)
@@ -625,6 +631,7 @@
 
     const overrides = readJson(STORAGE.overrides, {});
     for (const reservation of weekRows.filter((item) => isSharedCleaningApartment(item.apartment))) {
+      if (reservation.origin === "pospuesta" && reservation.person === UNASSIGNED_PERSON) continue;
       const key = dateKey(reservation.date);
       const reassigned = reassignments[rowKey(reservation)];
       const override = assignmentOverrideFor(overrides, reservation.apartment, reservation.date);
@@ -1296,6 +1303,7 @@
   }
 
   function assignedPersonForRow(row) {
+    if (row.origin === "pospuesta" && row.person === UNASSIGNED_PERSON) return UNASSIGNED_PERSON;
     const reassigned = reassignmentFor(row);
     if (reassigned) return reassigned;
     if (row.person && (row.origin === "pospuesta" || row.origin === "manual")) return row.person;
@@ -1375,6 +1383,7 @@
     const source = state.importedRows.find((row) => rowKey(row) === oldKey);
     const nextDate = parseDate($("#postpone-date").value);
     const status = $("#postpone-status");
+    const selectedPerson = $("#postpone-person").value;
     if (!source || !nextDate) {
       status.textContent = "Selecciona la limpieza y una nueva fecha válida.";
       status.classList.add("is-error");
@@ -1384,7 +1393,7 @@
     const newRow = {
       ...oldRow,
       date: nextDate,
-      person: $("#postpone-person").value || assignedPersonForRow(oldRow),
+      person: selectedPerson === "none" ? UNASSIGNED_PERSON : (selectedPerson || assignedPersonForRow(oldRow)),
       origin: "pospuesta",
       originalDate: oldRow.originalDate || normalizeDate(oldRow.date)
     };
@@ -1400,6 +1409,7 @@
       return;
     }
     moveReassignment(oldRow, newRow);
+    if (selectedPerson === "none") removeReassignment(newRow);
     const wasSaved = state.baseline.has(oldKey);
     state.importedRows = state.importedRows.filter((row) => rowKey(row) !== oldKey);
     state.importedRows.push(newRow);
@@ -1420,8 +1430,11 @@
     if (isSharedCleaningApartment(oldRow.apartment)) {
       const overrides = readJson(STORAGE.overrides, {});
       delete overrides[assignmentOverrideKey(oldRow.apartment, oldRow.date)];
-      if ($("#postpone-person").value) {
-        overrides[assignmentOverrideKey(oldRow.apartment, nextDate)] = $("#postpone-person").value;
+      const nextOverrideKey = assignmentOverrideKey(oldRow.apartment, nextDate);
+      if (selectedPerson && selectedPerson !== "none") {
+        overrides[nextOverrideKey] = selectedPerson;
+      } else if (selectedPerson === "none") {
+        delete overrides[nextOverrideKey];
       }
       try { localStorage.setItem(STORAGE.overrides, JSON.stringify(overrides)); }
       catch (error) { console.warn("No se pudo actualizar el reparto del alojamiento.", error); }
@@ -1559,13 +1572,17 @@
     keep.value = "";
     keep.textContent = "Mantener asignación";
     select.append(keep);
+    const unassigned = document.createElement("option");
+    unassigned.value = "none";
+    unassigned.textContent = "Ninguna (sin asignar)";
+    select.append(unassigned);
     people.forEach((person) => {
       const option = document.createElement("option");
       option.value = person;
       option.textContent = person;
       select.append(option);
     });
-    select.value = people.includes(previous) ? previous : "";
+    select.value = previous === "none" ? "none" : (people.includes(previous) ? previous : "");
   }
 
   function saveEditedRecord() {

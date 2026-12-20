@@ -3,10 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f5f7f4">
+  <meta name="theme-color" content="#1d4ed8">
   <meta name="description" content="Resumen de solo lectura de las limpiezas semanales.">
   <title>Resumen · Limpiezas</title>
   <link rel="stylesheet" href="styles.css">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-resumen-192.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon-resumen.png">
+  <link rel="manifest" href="./manifest-resumen.webmanifest">
   <script src="config.js" defer></script>
   <script id="sheetjs-cdn" src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" defer></script>
   <script src="resumen.js" defer></script>
@@ -15,7 +18,7 @@
   <main class="app-shell summary-shell">
     <header class="topbar">
       <div class="brand" aria-label="Limpiezas, resumen de supervisión">
-        <span class="brand-mark" aria-hidden="true">L</span>
+        <img class="brand-mark" src="./icons/icon-resumen-192.png" alt="">
         <span><strong>Limpiezas</strong><small>Resumen de supervisión</small></span>
       </div>
       <span class="read-only-label">Solo lectura</span>
@@ -51,9 +54,17 @@
           <span>Total de limpiezas</span>
           <strong id="weekly-total-count">0</strong>
         </article>
-        <article class="metric-card metric-laundry">
-          <span>Cambios de lavandería</span>
-          <strong id="weekly-laundry-count">0</strong>
+        <article class="metric-card">
+          <span>Manuela</span>
+          <strong id="weekly-manuela-count">0</strong>
+        </article>
+        <article class="metric-card">
+          <span>Marcela</span>
+          <strong id="weekly-marcela-count">0</strong>
+        </article>
+        <article class="metric-card">
+          <span>Sara</span>
+          <strong id="weekly-sara-count">0</strong>
         </article>
       </section>
 
@@ -102,7 +113,6 @@
       </section>
 
       <div class="summary-query-actions" aria-label="Exportar">
-        <button id="export-summary-csv" class="secondary-button summary-action-button" type="button">Exportar CSV</button>
         <button id="export-summary-xlsx" class="secondary-button summary-action-button" type="button">Exportar Excel</button>
       </div>
 
@@ -110,10 +120,6 @@
         <article class="metric-card metric-total">
           <span>Total de limpiezas</span>
           <strong id="total-count">0</strong>
-        </article>
-        <article class="metric-card metric-laundry">
-          <span>Cambios de lavandería</span>
-          <strong id="laundry-count">0</strong>
         </article>
         <article class="metric-card">
           <span>Manuela</span>
