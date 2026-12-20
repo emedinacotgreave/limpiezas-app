@@ -7,8 +7,8 @@
   <meta name="description" content="Organiza las limpiezas semanales de los apartamentos turísticos.">
   <title>Limpiezas · Semana</title>
   <link rel="stylesheet" href="styles.css">
-  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-gestion-192.png">
-  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon-gestion.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-gestion-192.png?v=20261220">
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon-gestion.png?v=20261220">
   <link rel="manifest" href="./manifest-gestion.webmanifest">
   <script src="config.js" defer></script>
   <script id="sheetjs-cdn" src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" defer></script>
@@ -18,7 +18,7 @@
   <main class="app-shell">
     <header class="topbar">
       <a class="brand" href="#" aria-label="Limpiezas, inicio">
-        <img class="brand-mark" src="./icons/icon-gestion-192.png" alt="">
+        <img class="brand-mark" src="./icons/icon-gestion-192.png?v=20261220" alt="">
         <span><strong>Limpiezas</strong><small>Sevilla · apartamentos</small></span>
       </a>
       <button class="icon-button" id="settings-shortcut" type="button" aria-label="Abrir ajustes">⚙</button>
@@ -192,7 +192,7 @@
       </div>
       <div class="table-wrap">
         <table class="records-table">
-          <thead><tr><th>Fecha</th><th>Apartamento</th><th>Limpiadora</th><th>Origen</th><th>Acciones</th></tr></thead>
+          <thead><tr><th>Fecha</th><th>Apartamento</th><th>Limpiadora</th><th>Acciones</th></tr></thead>
           <tbody id="records-body"></tbody>
         </table>
         <p id="records-empty" class="empty-state" hidden>No hay limpiezas que coincidan con los filtros.</p>

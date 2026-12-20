@@ -1489,8 +1489,6 @@
       apartmentCell.textContent = row.apartment;
       const personCell = document.createElement("td");
       personCell.textContent = assignedPersonForRow(row);
-      const originCell = document.createElement("td");
-      originCell.append(makeOriginBadge(row));
       const actionCell = document.createElement("td");
       actionCell.className = "row-actions";
       const edit = document.createElement("button");
@@ -1506,31 +1504,10 @@
       remove.disabled = state.loading;
       remove.addEventListener("click", () => deleteRecord(row));
       actionCell.append(edit, remove);
-      tr.append(dateCell, apartmentCell, personCell, originCell, actionCell);
+      tr.append(dateCell, apartmentCell, personCell, actionCell);
       body.append(tr);
     });
     $("#records-empty").hidden = rows.length > 0;
-  }
-
-  function makeOriginBadge(row) {
-    const wrap = document.createElement("span");
-    wrap.className = "origin-cell";
-    if (row.origin === "extra") {
-      const badge = document.createElement("span");
-      badge.className = "origin-badge extra-badge";
-      badge.textContent = "Extra";
-      wrap.append(badge);
-    } else if (row.origin === "pospuesta") {
-      const badge = document.createElement("span");
-      badge.className = "origin-badge postponed-badge";
-      badge.textContent = "Pospuesta";
-      const original = document.createElement("small");
-      original.textContent = row.originalDate ? `Desde ${formatDateEuropean(row.originalDate)}` : "Fecha original no indicada";
-      wrap.append(badge, original);
-    } else {
-      wrap.textContent = row.origin === "manual" ? "Manual" : "Reserva";
-    }
-    return wrap;
   }
 
   function openRecordEditor(row = null) {
