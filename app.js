@@ -490,11 +490,6 @@
         }
         consideredRows += 1;
         const date = parseDate(rawDeparture);
-        if (isReservationCode(apartment)) {
-          issues.push(`Fila ${index + 1}: se ignoró «${apartment}» porque parece un código de reserva, no un apartamento.`);
-          warnDiscardedImportRow(index + 1, row, "El valor del apartamento parece un código de reserva.");
-          continue;
-        }
         if (!date) {
           issues.push(`Fila ${index + 1}: no se reconoció la fecha de salida (${String(rawDeparture).trim()}).`);
           warnDiscardedImportRow(index + 1, row, "La fecha de salida no es válida.");
@@ -532,20 +527,18 @@
 
   function addReservation(rawName, date, reservations, issues, lineNumber, row) {
     const rawValue = String(rawName || "").trim();
-    if (isReservationCode(rawValue)) {
-      issues.push(`Fila ${lineNumber}: se ignoró «${rawValue}» porque parece un código de reserva, no un apartamento.`);
-      warnDiscardedImportRow(lineNumber, row, "El valor del apartamento parece un código de reserva.");
-      return;
-    }
     const apartment = matchApartment(rawValue);
-    if (apartment === "REVIEW_JC") {
+    if (apartment && apartment !== "REVIEW_JC") {
+      reservations.push({ apartment, date });
+    } else if (apartment === "REVIEW_JC") {
       issues.push(`Fila ${lineNumber}: «${rawName}» necesita revisión. Indica Joaquín Costa 1 o Joaquín Costa ático.`);
       warnDiscardedImportRow(lineNumber, row, "El nombre requiere revisión para identificar el apartamento.");
+    } else if (isReservationCode(rawValue)) {
+      issues.push(`Fila ${lineNumber}: se ignoró «${rawValue}» porque parece un código de reserva, no un apartamento reconocido.`);
+      warnDiscardedImportRow(lineNumber, row, "El valor no coincide con un apartamento reconocido y parece un código de reserva.");
     } else if (!apartment) {
       issues.push(`Fila ${lineNumber}: no se reconoció el apartamento «${rawName}».`);
       warnDiscardedImportRow(lineNumber, row, "No se reconoció el nombre del apartamento.");
-    } else {
-      reservations.push({ apartment, date });
     }
   }
 
@@ -1060,8 +1053,7 @@
     await supabaseRequest(query, { method: "DELETE", headers: { Prefer: "return=minimal" } });
   }
 
-  async function saveChangesToRegister() {
-    const status = $("#save-status");
+  async function syncPendingChanges() {
     const current = rowsMap(state.importedRows);
     const deletions = Array.from(state.baseline.entries()).filter(([key]) => !current.has(key));
     const upserts = Array.from(current.entries())
@@ -1070,35 +1062,44 @@
 
     if (!hasSupabaseConfig()) {
       persistLocalRecords();
-      status.textContent = `${upserts.length} alta(s)/cambio(s) y ${deletions.length} baja(s) guardados localmente. Configura Supabase para sincronizar en la nube.`;
-      status.classList.remove("is-error");
       refreshDiagnostics();
-      return;
+      return { upserts: upserts.length, deletions: deletions.length, localOnly: true };
     }
-    if (!upserts.length && !deletions.length) {
-      status.textContent = "No hay cambios nuevos que guardar.";
-      status.classList.remove("is-error");
-      return;
-    }
+    if (!upserts.length && !deletions.length) return { upserts: 0, deletions: 0, localOnly: false };
+
     try {
+      const inserted = upserts.filter((row) => !state.baseline.has(rowKey(row))).length;
       for (const [, row] of deletions) await deleteSupabaseRow(row);
       await upsertSupabaseRows(upserts);
       state.baseline = current;
       state.source = "Supabase";
-      state.serverCount = Math.max(0, (state.serverCount || 0) - deletions.length + upserts.length);
+      state.serverCount = Math.max(0, (state.serverCount || 0) - deletions.length + inserted);
       persistLocalRecords();
-      status.textContent = `${upserts.length} alta(s)/cambio(s) y ${deletions.length} baja(s) sincronizados sin duplicados.`;
-      status.classList.remove("is-error");
-      refreshAllViews();
+      return { upserts: upserts.length, deletions: deletions.length, localOnly: false };
     } catch (error) {
       console.error("Falló la sincronización incremental con Supabase.", error);
       pushError("Supabase", error.message || String(error));
       state.source = "localStorage (pendiente de sincronizar)";
       persistLocalRecords();
-      status.textContent = `La sincronización falló; los cambios permanecen en la caché local. ${error.message || ""}`;
-      status.classList.add("is-error");
-      refreshDiagnostics();
+      return { upserts: upserts.length, deletions: deletions.length, localOnly: false, error };
     }
+  }
+
+  async function saveChangesToRegister() {
+    const status = $("#save-status");
+    const result = await syncPendingChanges();
+    if (result.error) {
+      status.textContent = `La sincronización falló; los cambios permanecen localmente y pendientes de sincronizar. ${result.error.message || ""}`;
+      status.classList.add("is-error");
+    } else {
+      status.textContent = result.localOnly
+        ? `${result.upserts} alta(s)/cambio(s) y ${result.deletions} baja(s) guardados localmente. Configura Supabase para sincronizar en la nube.`
+        : (result.upserts || result.deletions
+          ? `${result.upserts} alta(s)/cambio(s) y ${result.deletions} baja(s) sincronizados sin duplicados.`
+          : "No hay cambios nuevos que guardar.");
+      status.classList.remove("is-error");
+    }
+    refreshAllViews();
   }
 
   function pushError(source, message) {
@@ -1336,7 +1337,7 @@
     }
   }
 
-  function addExtraCleaning() {
+  async function addExtraCleaning() {
     const date = parseDate($("#extra-day").value);
     const apartment = $("#extra-apartment").value;
     if (!date || !apartment) return;
@@ -1359,23 +1360,18 @@
     }
     state.importedRows.push(row);
     persistLocalRecords();
+    const result = await syncPendingChanges();
     renderCards();
     refreshPostponeOptions();
     renderRegister();
-    $("#extra-status").classList.remove("is-error");
-    $("#extra-status").textContent = `${apartment} añadida al ${formatWeekdayDate(date)}. Los mensajes se han regenerado.`;
-  }
-
-  async function updateSupabaseRow(oldRow, newRow) {
-    const query = `?fecha_salida=eq.${encodeURIComponent(normalizeDate(oldRow.date))}&apartamento_norm=eq.${encodeURIComponent(normalized(oldRow.apartment).replace(/\s+/g, " "))}`;
-    const payload = toDbRows([newRow]);
-    if (!payload.length) throw new Error("No se puede actualizar una limpieza sin fecha de salida válida.");
-    const rows = await supabaseRequest(query, {
-      method: "PATCH",
-      headers: { Prefer: "return=representation" },
-      body: JSON.stringify(payload[0])
-    });
-    if (!rows.length) throw new Error("Supabase no encontró el registro que se iba a posponer.");
+    const status = $("#extra-status");
+    if (result.error) {
+      status.textContent = `La limpieza quedó localmente, pero no se pudo sincronizar con Supabase. ${result.error.message || ""}`;
+      status.classList.add("is-error");
+    } else {
+      status.textContent = `${apartment} añadida al ${formatWeekdayDate(date)}${result.localOnly ? " y guardada localmente; configura Supabase para sincronizarla" : " y sincronizada con Supabase"}. Los mensajes se han regenerado.`;
+      status.classList.remove("is-error");
+    }
   }
 
   async function postponeCleaning() {
@@ -1410,23 +1406,9 @@
     }
     moveReassignment(oldRow, newRow);
     if (selectedPerson === "none") removeReassignment(newRow);
-    const wasSaved = state.baseline.has(oldKey);
     state.importedRows = state.importedRows.filter((row) => rowKey(row) !== oldKey);
     state.importedRows.push(newRow);
-    let remoteUpdated = false;
-    if (wasSaved && hasSupabaseConfig()) {
-      try {
-        await updateSupabaseRow(oldRow, newRow);
-        state.baseline.delete(oldKey);
-        state.baseline.set(newKey, serializeRow(newRow));
-        state.source = "Supabase";
-        remoteUpdated = true;
-      } catch (error) {
-        console.error("No se pudo actualizar la limpieza pospuesta en Supabase.", error);
-        pushError("Supabase", error.message || String(error));
-        state.source = "localStorage (pendiente de sincronizar)";
-      }
-    }
+    const result = await syncPendingChanges();
     if (isSharedCleaningApartment(oldRow.apartment)) {
       const overrides = readJson(STORAGE.overrides, {});
       delete overrides[assignmentOverrideKey(oldRow.apartment, oldRow.date)];
@@ -1443,8 +1425,13 @@
     renderCards();
     refreshPostponeOptions();
     renderRegister();
-    status.classList.remove("is-error");
-    status.textContent = `Limpieza pospuesta al ${formatDateEuropean(nextDate)}.${wasSaved ? (remoteUpdated ? " Registro existente actualizado en Supabase." : " El cambio queda guardado localmente y pendiente de sincronizar.") : " Se ha quitado del día original; guarda los cambios para sincronizarlo."}`;
+    if (result.error) {
+      status.textContent = `El cambio quedó localmente, pero no se pudo sincronizar con Supabase. ${result.error.message || ""}`;
+      status.classList.add("is-error");
+    } else {
+      status.textContent = `Limpieza pospuesta al ${formatDateEuropean(nextDate)}${result.localOnly ? "; guardada localmente, pendiente de sincronizar." : " y sincronizada con Supabase."}`;
+      status.classList.remove("is-error");
+    }
     $("#postpone-person").value = "";
   }
 
@@ -1562,7 +1549,7 @@
     select.value = previous === "none" ? "none" : (people.includes(previous) ? previous : "");
   }
 
-  function saveEditedRecord() {
+  async function saveEditedRecord() {
     const date = parseDate($("#record-date").value);
     const apartment = $("#record-apartment").value;
     const person = $("#record-person").value;
@@ -1593,17 +1580,39 @@
     state.importedRows = state.importedRows.filter((row) => rowKey(row) !== state.editingKey);
     state.importedRows.push(updated);
     persistLocalRecords();
-    $("#record-editor").hidden = true;
+    state.editingKey = updatedKey;
+    const result = await syncPendingChanges();
     refreshAllViews();
+    if (result.error) {
+      status.textContent = `El registro quedó localmente, pero no se pudo sincronizar con Supabase. ${result.error.message || ""}`;
+      status.classList.add("is-error");
+      return;
+    }
+    status.textContent = result.localOnly
+      ? "Registro guardado localmente. Configura Supabase para sincronizarlo."
+      : "Registro sincronizado con Supabase.";
+    status.classList.remove("is-error");
+    $("#record-editor").hidden = true;
   }
 
-  function deleteRecord(row) {
+  async function deleteRecord(row) {
     if (!window.confirm(`¿Borrar la limpieza de ${row.apartment} del ${formatDateEuropean(row.date)}?`)) return;
     const key = rowKey(row);
     removeReassignment(row);
     state.importedRows = state.importedRows.filter((item) => rowKey(item) !== key);
     persistLocalRecords();
+    const result = await syncPendingChanges();
     refreshAllViews();
+    const status = $("#record-status");
+    if (result.error) {
+      status.textContent = `La baja quedó localmente, pero no se pudo sincronizar con Supabase. ${result.error.message || ""}`;
+      status.classList.add("is-error");
+    } else {
+      status.textContent = result.localOnly
+        ? "Limpieza borrada localmente. Configura Supabase para sincronizarla."
+        : "Limpieza borrada y sincronizada con Supabase.";
+      status.classList.remove("is-error");
+    }
   }
 
   function setMonthFilter(monthOffset) {

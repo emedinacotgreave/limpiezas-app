@@ -4,7 +4,6 @@
   const config = window.APP_CONFIG;
   const PEOPLE = ["Manuela", "Marcela", "Sara"];
   const DAYS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
-  const CACHE_KEY = "limpiezas.supervisor-cache.v1";
   const state = {
     weekStart: mondayOf(new Date()),
     rows: [],
@@ -112,10 +111,6 @@
       .toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
   }
 
-  function rowKey(row) {
-    return `${row.date}|${normalizeName(row.apartment)}`;
-  }
-
   function personFor(row) {
     if (PEOPLE.includes(row.person)) return row.person;
     if (row.person === "Sin asignar") return row.person;
@@ -148,38 +143,8 @@
     };
   }
 
-  function readLocalCache() {
-    try {
-      const dedicated = localStorage.getItem(CACHE_KEY);
-      if (dedicated) return JSON.parse(dedicated).map(cleanRow).filter((row) => row.date && row.apartment);
-      const shared = localStorage.getItem("limpiezas.records.v1");
-      return shared ? JSON.parse(shared).map(cleanRow).filter((row) => row.date && row.apartment) : [];
-    } catch (error) {
-      console.warn("No se pudo leer la caché local del resumen.", error);
-      return [];
-    }
-  }
-
-  function saveLocalCache(rows) {
-    try {
-      localStorage.setItem(CACHE_KEY, JSON.stringify(rows));
-    } catch (error) {
-      console.warn("No se pudo guardar la caché del resumen.", error);
-    }
-  }
-
   function hasSupabaseConfig() {
     return Boolean(config.SUPABASE_URL && config.SUPABASE_ANON_KEY && config.SUPABASE_TABLE);
-  }
-
-  function activeDataRange() {
-    if ($("#query-panel").classList.contains("is-active")) {
-      return queryRange();
-    }
-    return {
-      from: dateValue(state.weekStart),
-      to: dateValue(addDays(state.weekStart, 6))
-    };
   }
 
   function fetchRangeIsValid(range) {
@@ -198,15 +163,13 @@
     };
   }
 
-  async function fetchRowsFromSupabase(range) {
+  async function fetchRowsFromSupabase() {
     if (!hasSupabaseConfig()) throw new Error("Faltan las credenciales de Supabase en config.js.");
     const base = config.SUPABASE_URL.replace(/\/+$/, "");
     const params = new URLSearchParams({
-      select: "fecha_salida,apartamento,persona,origen,fecha_original,es_lavanderia",
+      select: "fecha_salida,apartamento,apartamento_norm,persona,origen,fecha_original",
       order: "fecha_salida.asc,apartamento.asc"
     });
-    if (range.from) params.append("fecha_salida", `gte.${range.from}`);
-    if (range.to) params.append("fecha_salida", `lte.${range.to}`);
     const rows = [];
     for (let offset = 0; ; offset += 1000) {
       const response = await fetch(`${base}/rest/v1/${encodeURIComponent(config.SUPABASE_TABLE)}?${params.toString()}`, {
@@ -223,16 +186,6 @@
       if (batch.length < 1000) break;
     }
     return rows;
-  }
-
-  function mergeFetchedRows(fetched, range) {
-    const kept = state.rows.filter((row) =>
-      (range.from && row.date < range.from) || (range.to && row.date > range.to)
-    );
-    if (!range.from && !range.to) return fetched;
-    const merged = new Map(kept.map((row) => [rowKey(row), row]));
-    fetched.forEach((row) => merged.set(rowKey(row), row));
-    return Array.from(merged.values());
   }
 
   function renderWeekRange() {
@@ -398,43 +351,27 @@
   }
 
   async function refreshData() {
-    const range = activeDataRange();
-    if (!fetchRangeIsValid(range)) {
-      state.requestId += 1;
-      state.loading = false;
-      const refresh = $("#refresh-summary");
-      refresh.disabled = false;
-      refresh.textContent = "Actualizar datos";
-      if ($("#query-panel").classList.contains("is-active")) renderQuery();
-      return;
-    }
     const requestId = ++state.requestId;
     state.loading = true;
     const refresh = $("#refresh-summary");
     refresh.disabled = true;
     refresh.textContent = "Actualizando…";
     try {
-      const rows = await fetchRowsFromSupabase(range);
+      const rows = await fetchRowsFromSupabase();
       if (requestId !== state.requestId) return;
-      state.rows = mergeFetchedRows(rows, range);
-      saveLocalCache(state.rows);
+      state.rows = rows;
       updateApartmentFilter();
       renderWeekly();
       renderQuery();
       setConnectionStatus(`Datos actualizados desde Supabase · ${new Date().toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}.`);
     } catch (error) {
       if (requestId !== state.requestId) return;
-      console.warn("No se pudieron cargar las limpiezas desde Supabase; se usará la caché local.", error);
-      state.rows = readLocalCache();
+      console.error("No se pudieron cargar las limpiezas desde Supabase.", error);
+      state.rows = [];
       updateApartmentFilter();
       renderWeekly();
       renderQuery();
-      setConnectionStatus(
-        state.rows.length
-          ? "Sin conexión · mostrando datos guardados en este dispositivo."
-          : "Sin conexión · no hay datos guardados para mostrar.",
-        true
-      );
+      setConnectionStatus(`No se pudieron cargar los datos actuales desde Supabase. ${error.message || ""}`, true);
     } finally {
       if (requestId === state.requestId) {
         state.loading = false;
